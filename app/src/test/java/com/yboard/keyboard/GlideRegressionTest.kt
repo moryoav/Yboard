@@ -28,6 +28,34 @@ class GlideRegressionTest {
         val clear = decoder.decodeScored("edge".map(centers::getValue), centers, 100f)
         assertEquals("edge", GlideRanking.rank(clear, clear.map { scores[it.word] ?: -25.0 }.toDoubleArray()).first())
     }
+
+    @Test fun aSwipeThatCurlsAwayAtLiftStillOffersYou() {
+        val dict = File("src/main/assets/dict/en.tsv").useLines { Dictionary.fromLines("en", it) }
+        val centers = Suggester.keyPositions("en").mapValues { (_, p) -> Pt(p.first * 100, p.second * 140) }
+        val release = centers.getValue('u').let { Pt(it.x - 135f, it.y) }
+        val path = "you".map(centers::getValue) + release
+        val decoder = SwipeDecoder(dict::startingWith)
+        val regular = decoder.decodeScored(path, centers, 100f)
+        val expanded = decoder.decodeForGlide(path, centers, 100f)
+        assertEquals(regular, expanded.filterNot { it.recovered })
+        assertFalse(regular.any { it.word == "you" })
+        val scoreable = GlideRanking.eligible(expanded)
+        assertTrue(scoreable.any { it.word == "you" && it.recovered })
+        val scores = scoreable.map { if (it.word == "you") -1.5 else -18.0 }.toDoubleArray()
+        assertEquals("you", GlideRanking.rank(scoreable, scores).first())
+    }
+
+    @Test fun nearMissOnTheFirstLetterKeepsSplitInTheShortlist() {
+        val centers = Suggester.keyPositions("en").mapValues { (_, p) -> Pt(p.first * 100, p.second * 140) }
+        val touch = centers.getValue('s').let { Pt(it.x - 124f, it.y) }
+        val path = listOf(touch) + "split".map(centers::getValue)
+        val decoder = SwipeDecoder { key -> if (key == 's') listOf(WordFreq("split", 140)) else emptyList() }
+        val regular = decoder.decodeScored(path, centers, 100f)
+        val expanded = decoder.decodeForGlide(path, centers, 100f)
+        assertEquals(regular, expanded.filterNot { it.recovered })
+        assertFalse(regular.any { it.word == "split" })
+        assertTrue(GlideRanking.eligible(expanded).any { it.word == "split" && it.recovered })
+    }
     @Test fun appSuggestionFlagsDoNotDisableGlide() {
         val plain = InputType.TYPE_CLASS_TEXT
         val keep = plain or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS

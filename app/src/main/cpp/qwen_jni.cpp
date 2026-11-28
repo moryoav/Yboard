@@ -2,6 +2,7 @@
 #include <llama.h>
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <limits>
 #include <memory>
@@ -115,7 +116,7 @@ struct Engine {
     llama_context * context = nullptr;
     const llama_vocab * vocab = nullptr;
     std::vector<std::string> pieces;
-    std::vector<bool> boundary;
+    std::vector<int> boundary_tokens;
     std::vector<llama_token> cached;
     std::vector<float> root_logits;
     int threads;
@@ -134,12 +135,12 @@ struct Engine {
         vocab = llama_model_get_vocab(model);
         vocabulary = llama_vocab_n_tokens(vocab);
         pieces.resize(vocabulary);
-        boundary.resize(vocabulary);
         for (int i = 0; i < vocabulary; ++i) {
             char buffer[512];
             int length = llama_token_to_piece(vocab, i, buffer, sizeof(buffer), 0, false);
             if (length > 0) pieces[i].assign(buffer, length);
-            boundary[i] = llama_vocab_is_eog(vocab, i) || (!pieces[i].empty() && delimiter(static_cast<unsigned char>(pieces[i][0])));
+            if (llama_vocab_is_eog(vocab, i) || (!pieces[i].empty() && delimiter(static_cast<unsigned char>(pieces[i][0]))))
+                boundary_tokens.push_back(i);
         }
     }
     ~Engine() { if (context) llama_free(context); }
@@ -226,7 +227,7 @@ struct Engine {
     }
     double boundary_log_probability(const float * logits, double total) const {
         double mass = 0;
-        for (int i = 0; i < vocabulary; ++i) if (boundary[i]) mass += std::exp(double(logits[i]) - total);
+        for (int i : boundary_tokens) mass += std::exp(double(logits[i]) - total);
         return std::log(std::max(mass, 1e-30));
     }
 
@@ -312,8 +313,11 @@ struct Engine {
         return ranked;
     }
 
-    std::vector<double> score(const std::string & text, const std::vector<std::string> & words, int64_t ticket) {
+    std::vector<double> score(const std::string & text, const std::vector<std::string> & words, int64_t ticket, jlong * timings) {
+        using clock = std::chrono::steady_clock;
+        const auto started = timings ? clock::now() : clock::time_point{};
         prepare(text, ticket);
+        const auto prepared = timings ? clock::now() : clock::time_point{};
         if (words.size() > MAX_CANDIDATES) throw std::runtime_error("Too many swipe candidates");
         std::vector<std::vector<llama_token>> tokens;
         std::vector<double> scores(words.size(), -std::numeric_limits<double>::infinity());
@@ -354,6 +358,10 @@ struct Engine {
             llama_batch_free(batch);
         }
         branches_clear(); check();
+        if (timings) {
+            timings[0] = std::chrono::duration_cast<std::chrono::milliseconds>(prepared - started).count();
+            timings[1] = std::chrono::duration_cast<std::chrono::milliseconds>(clock::now() - prepared).count();
+        }
         return scores;
     }
 };
@@ -388,11 +396,14 @@ extern "C" JNIEXPORT jobjectArray JNICALL Java_com_yboard_keyboard_local_QwenNat
         return result;
     } catch (const std::exception & error) { if (handle) engine(handle)->reset(); fail(env, error); return nullptr; }
 }
-extern "C" JNIEXPORT jdoubleArray JNICALL Java_com_yboard_keyboard_local_QwenNative_score(JNIEnv * env, jobject, jlong handle, jstring text, jobjectArray candidates, jlong ticket) {
+extern "C" JNIEXPORT jdoubleArray JNICALL Java_com_yboard_keyboard_local_QwenNative_score(JNIEnv * env, jobject, jlong handle, jstring text, jobjectArray candidates, jlong ticket, jlongArray timings) {
     try {
         std::vector<std::string> words;
         for (jsize i = 0; i < env->GetArrayLength(candidates); ++i) { auto value = static_cast<jstring>(env->GetObjectArrayElement(candidates, i)); words.push_back(utf8(env, value)); env->DeleteLocalRef(value); }
-        auto scores = engine(handle)->score(utf8(env, text), words, ticket);
+        jlong times[2];
+        const bool measure = timings && env->GetArrayLength(timings) >= 2;
+        auto scores = engine(handle)->score(utf8(env, text), words, ticket, measure ? times : nullptr);
+        if (measure) env->SetLongArrayRegion(timings, 0, 2, times);
         auto result = env->NewDoubleArray(scores.size()); env->SetDoubleArrayRegion(result, 0, scores.size(), scores.data()); return result;
     } catch (const std::exception & error) { if (handle) engine(handle)->reset(); fail(env, error); return nullptr; }
 }

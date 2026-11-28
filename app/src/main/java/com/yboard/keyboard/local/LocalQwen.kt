@@ -23,6 +23,9 @@ object LocalQwen {
     data class Result(val candidates: List<ScoredWord>, val elapsedMs: Long) {
         val words: List<String> get() = candidates.map { it.word }
     }
+    data class RankTiming(
+        val workerWaitMs: Long, val modelLoadMs: Long, val contextMs: Long, val scoringMs: Long, val callbackWaitMs: Long,
+    )
     private const val PREDICTION_LIMIT = 3
     private val mutable = MutableStateFlow(Status())
     val status = mutable.asStateFlow()
@@ -139,6 +142,7 @@ object LocalQwen {
         context: String,
         words: List<String>,
         preparedTicket: Long? = null,
+        onTiming: ((RankTiming) -> Unit)? = null,
         callback: (kotlin.Result<DoubleArray>) -> Unit,
     ): Long {
         val model = QwenModel.selected
@@ -146,9 +150,18 @@ object LocalQwen {
         val id = if (preparedTicket == ticket && preparation == Preparation(context, model)) ticket else cancel()
         preparation = null
         onRankCancelled = { callback(kotlin.Result.failure(CancellationException())) }
+        val queued = if (onTiming != null) SystemClock.elapsedRealtime() else 0L
         worker.execute {
             if (id != ticket) return@execute
-            val result = runCatching { ensureLoaded(model); QwenNative.score(handle, context, words.toTypedArray(), id) }
+            val started = if (onTiming != null) SystemClock.elapsedRealtime() else 0L
+            val nativeTimes = if (onTiming != null) LongArray(2) else null
+            var loaded = started
+            val result = runCatching {
+                ensureLoaded(model)
+                if (onTiming != null) loaded = SystemClock.elapsedRealtime()
+                QwenNative.score(handle, context, words.toTypedArray(), id, nativeTimes)
+            }
+            val completed = if (onTiming != null) SystemClock.elapsedRealtime() else 0L
             main.post {
                 synchronized(this) {
                     if (id != ticket) return@post
@@ -156,6 +169,10 @@ object LocalQwen {
                 }
                 mutable.value = Status(loaded = mutable.value.loaded && mutable.value.model == model,
                     error = result.exceptionOrNull()?.message, model = model)
+                if (onTiming != null && nativeTimes != null && result.isSuccess) {
+                    onTiming(RankTiming(started - queued, loaded - started, nativeTimes[0], nativeTimes[1],
+                        SystemClock.elapsedRealtime() - completed))
+                }
                 callback(result)
             }
         }

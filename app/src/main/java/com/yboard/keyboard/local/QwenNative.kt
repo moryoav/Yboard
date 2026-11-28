@@ -10,5 +10,6 @@ internal object QwenNative {
     external fun prepare(handle: Long, context: String, generation: Long)
     /** Writes each returned word's log probability at the matching index in [scores]. */
     external fun predict(handle: Long, context: String, prefix: String, generation: Long, scores: DoubleArray): Array<String>
-    external fun score(handle: Long, context: String, words: Array<String>, generation: Long): DoubleArray
+    /** Optional timing buffer receives context preparation and candidate scoring, in milliseconds. */
+    external fun score(handle: Long, context: String, words: Array<String>, generation: Long, timings: LongArray?): DoubleArray
 }

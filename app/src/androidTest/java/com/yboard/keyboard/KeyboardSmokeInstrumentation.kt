@@ -38,6 +38,8 @@ class KeyboardSmokeInstrumentation : Instrumentation() {
                 result.putString("result", QwenChecks.benchmark(this))
             } else if (mode == "glide_rank_benchmark") {
                 result.putString("result", QwenChecks.glideBenchmark(this))
+            } else if (mode == "glide_pruning") {
+                result.putString("result", QwenChecks.glidePruning(this))
             } else if (mode == "glide_ime_benchmark") {
                 result.putString("result", PredictionImeChecks(this).glideBenchmark())
             } else if (mode == "prediction_ime") {

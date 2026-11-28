@@ -190,10 +190,42 @@ internal object QwenChecks {
         return report.toString()
     }
 
-    private fun rank(sentence: String, candidates: List<String>): DoubleArray {
+    fun glidePruning(instrumentation: Instrumentation): String {
+        QwenModel.init(instrumentation.targetContext)
+        val saved = QwenModel.selected
+        val model = QwenModel.Variant.GEMMA
+        check(QwenModel.state.value[model].ready)
+        try {
+            instrumentation.runOnMainSync { QwenModel.select(model) }
+            val report = glideFixtures().map { (sentence, words) ->
+                val all = words.mapIndexed { index, word -> com.yboard.keyboard.text.SwipeDecoder.Candidate(word, index * 0.19f) }
+                val eligible = com.yboard.keyboard.text.GlideRanking.eligible(all)
+                val expected = rank(sentence, words).copyOf(eligible.size)
+                val fullTimes = mutableListOf<Double>()
+                val prunedTimes = mutableListOf<Double>()
+                var timing: LocalQwen.RankTiming? = null
+                repeat(6) {
+                    val start = SystemClock.elapsedRealtimeNanos()
+                    check(rank(sentence, eligible.map { it.word }) { phase -> timing = phase }.contentEquals(expected))
+                    prunedTimes.add((SystemClock.elapsedRealtimeNanos() - start) / 1_000_000.0)
+                    val after = SystemClock.elapsedRealtimeNanos()
+                    check(rank(sentence, words).copyOf(eligible.size).contentEquals(expected))
+                    fullTimes.add((SystemClock.elapsedRealtimeNanos() - after) / 1_000_000.0)
+                }
+                check(checkNotNull(timing).scoringMs > 0)
+                JSONObject().put("candidates", all.size).put("retained", eligible.size)
+                    .put("fullMs", JSONArray(fullTimes)).put("prunedMs", JSONArray(prunedTimes))
+            }
+            return JSONArray(report).toString()
+        } finally {
+            instrumentation.runOnMainSync { QwenModel.select(saved) }
+        }
+    }
+
+    private fun rank(sentence: String, candidates: List<String>, onTiming: ((LocalQwen.RankTiming) -> Unit)? = null): DoubleArray {
         val done = CountDownLatch(1)
         var scores: Result<DoubleArray>? = null
-        LocalQwen.rank(sentence, candidates) { scores = it; done.countDown() }
+        LocalQwen.rank(sentence, candidates, onTiming = onTiming) { scores = it; done.countDown() }
         check(done.await(60, TimeUnit.SECONDS)) { "Ranking timed out" }
         return checkNotNull(scores).getOrThrow()
     }

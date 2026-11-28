@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.18.1
+
+- Improved glide recognition for swipes that start or end near the intended key, and gave sentence context more weight when the first choice fits poorly.
+- Reduced local model work by filtering glide candidates before scoring and checking only the tokens that can end a word.
+- Added timing breakdowns for glide ranking to the typing diagnostics log.
+
 ## 1.18.0
 
 - Added opt-in typing diagnostics with an exportable log of glide paths and candidates, suggestions, and before-and-after text edits.

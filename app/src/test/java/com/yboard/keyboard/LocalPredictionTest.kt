@@ -38,6 +38,42 @@ class LocalPredictionTest {
         assertEquals(listOf("there"), GlideRanking.rank(candidates, doubleArrayOf(-8.0, -0.01, Double.NaN)))
     }
 
+    @Test fun strongEnoughContextCanOverrideAWeakGlideWord() {
+        val options = listOf(
+            SwipeDecoder.Candidate("additive", 1.54f),
+            SwipeDecoder.Candidate("approve", 3.52f),
+            SwipeDecoder.Candidate("attitude", 2.89f),
+        )
+        assertEquals("approve", GlideRanking.rank(options, doubleArrayOf(-19.13, -8.37, -16.0)).first())
+
+        val clear = listOf(SwipeDecoder.Candidate("there", 0.65f), SwipeDecoder.Candidate("the", 1.27f))
+        assertEquals("there", GlideRanking.rank(clear, doubleArrayOf(-4.4, -0.51)).first())
+    }
+
+    @Test fun geometryPruningPreservesModelOrderAndRegularCandidates() {
+        val candidates = listOf(
+            SwipeDecoder.Candidate("there", 2f),
+            SwipeDecoder.Candidate("through", 4.5f),
+            SwipeDecoder.Candidate("unrelated", 5.1f),
+            SwipeDecoder.Candidate("three", 0.4f, recovered = true),
+        )
+        val scores = doubleArrayOf(-3.0, -12.0, -0.01, -0.01)
+        val retained = GlideRanking.eligible(candidates)
+        assertEquals(listOf("there", "through", "three"), retained.map { it.word })
+        val ranked = GlideRanking.rank(retained, doubleArrayOf(scores[0], scores[1], scores[3]))
+        assertEquals("there", ranked.first())
+        assertEquals(GlideRanking.rank(candidates, scores), ranked)
+    }
+
+    @Test fun recoveryDoesNotInsertAWordWithoutLanguageSupport() {
+        val candidates = listOf(
+            SwipeDecoder.Candidate("you", 2f, recovered = true),
+            SwipeDecoder.Candidate("toy", 2.2f, recovered = true),
+        )
+        assertTrue(GlideRanking.rank(candidates, doubleArrayOf(-10.0, -16.0)).isEmpty())
+        assertEquals(listOf("you"), GlideRanking.rank(candidates, doubleArrayOf(-5.0, -16.0)))
+    }
+
     @Test fun learnedUsageBreaksCloseGlideTiesAndPreservesClearWinners() {
         val user = UserWords.inMemory("en")
         user.learn("Automation", 7)

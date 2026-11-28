@@ -37,7 +37,7 @@ class SwipeDecoder(
     /** All candidate words whose first letter (lowercased) is [c], sorted by freq descending. */
     private val wordsStartingWith: (Char) -> List<WordFreq>,
 ) {
-    data class Candidate(val word: String, val cost: Float)
+    data class Candidate(val word: String, val cost: Float, val recovered: Boolean = false)
     private var frequencyPrior = true
 
     // ------------------------------------------------------------------------------------------
@@ -70,17 +70,16 @@ class SwipeDecoder(
     private var relaxedNearNext = IntArray(0)
     private var isStartKey = BooleanArray(0)
     private var isEndKey = BooleanArray(0)
+    private var recoveryStart = IntArray(0)
+    private var recoveryEnd = IntArray(0)
     private val startKeys = IntArray(MAX_END_KEYS)
     private var seq = IntArray(32)
     private var polyX = FloatArray(32)
     private var polyY = FloatArray(32)
     private var filterCount = 0
 
-    // Top-k results.
-    private var bestCost = FloatArray(8)
-    private var bestWord = arrayOfNulls<String>(8)
-    private var bestCount = 0
-    private var bestLimit = 0
+    private val matches = Shortlist()
+    private val recovery = Shortlist()
 
     /**
      * @param path finger samples in order (may be 10–400 points, unevenly spaced).
@@ -95,7 +94,18 @@ class SwipeDecoder(
 
     /** Geometry candidates for Qwen. Frequency is disabled in the production local-model path. */
     @Synchronized
-    fun decodeScored(path: List<Pt>, keyCenters: Map<Char, Pt>, keyWidth: Float, limit: Int = 24, includeFrequency: Boolean = false): List<Candidate> {
+    fun decodeScored(path: List<Pt>, keyCenters: Map<Char, Pt>, keyWidth: Float, limit: Int = 24, includeFrequency: Boolean = false): List<Candidate> =
+        decodeCandidates(path, keyCenters, keyWidth, limit, includeFrequency, recover = false)
+
+    /** Preserve the regular shortlist and reserve a few slots for plausible near misses. */
+    @Synchronized
+    internal fun decodeForGlide(path: List<Pt>, keyCenters: Map<Char, Pt>, keyWidth: Float): List<Candidate> =
+        decodeCandidates(path, keyCenters, keyWidth, limit = 24, includeFrequency = false, recover = true)
+
+    private fun decodeCandidates(
+        path: List<Pt>, keyCenters: Map<Char, Pt>, keyWidth: Float,
+        limit: Int, includeFrequency: Boolean, recover: Boolean,
+    ): List<Candidate> {
         frequencyPrior = includeFrequency
         if (limit <= 0 || path.isEmpty() || keyCenters.isEmpty()) return emptyList()
         if (!(keyWidth > 0f) || keyWidth.isInfinite()) return emptyList()
@@ -168,19 +178,63 @@ class SwipeDecoder(
         for (i in 0 until nEnd) isEndKey[endKeys[i]] = true
 
         // 4. Candidates.
-        resetBest(limit)
+        matches.reset(limit)
+        val sources = if (recover) arrayOfNulls<List<WordFreq>>(k) else null
         for (s in 0 until nStart) {
-            val words = wordsStartingWith(keyChars[startKeys[s]])
-            for (wf in words) consider(wf)
+            val key = startKeys[s]
+            val words = wordsStartingWith(keyChars[key])
+            sources?.set(key, words)
+            for (wf in words) consider(wf, recover = false)
         }
+        val recoverNeeded = recover && length > 0f && matches.bestCost > CLEAR_MATCH_COST
+        val normal = matches.take()
+        if (!recoverNeeded) return normal
 
-        val out = ArrayList<Candidate>(bestCount)
-        for (i in 0 until bestCount) out.add(Candidate(bestWord[i]!!, bestCost[i]))
-        for (i in 0 until bestCount) bestWord[i] = null
-        return out
+        val edge = (EDGE_WINDOW * (f - 1) / length).toInt().coerceAtMost((f - 1) / 2)
+        findRecoveryKeys(edge, n)
+        recovery.reset(RECOVERY_LIMIT)
+        for (key in 0 until k) {
+            if (recoveryStart[key] == f) continue
+            val words = sources?.get(key) ?: wordsStartingWith(keyChars[key])
+            for (wf in words) consider(wf, recover = true, trustStart = normal.isEmpty())
+        }
+        return normal + recovery.take(recovered = true)
     }
 
-    private fun consider(wf: WordFreq) {
+    private fun findRecoveryKeys(edge: Int, pointCount: Int) {
+        val end = filterCount
+        val late = end - 1 - edge
+        val radius2 = RECOVERY_END_RADIUS * RECOVERY_END_RADIUS
+        val maxEdgeDist2 = MAX_EDGE_DISTANCE * MAX_EDGE_DISTANCE
+        val last = pointCount - 1
+        for (key in 0 until keyCount) {
+            val base = key * end
+            val sx = rawX[0] - keyX[key]
+            val sy = rawY[0] - keyY[key]
+            val ex = rawX[last] - keyX[key]
+            val ey = rawY[last] - keyY[key]
+            recoveryStart[key] = end
+            recoveryEnd[key] = -1
+            if (sx * sx + sy * sy <= maxEdgeDist2) {
+                for (point in 0..edge) {
+                    if (keyDist2[base + point] <= radius2) {
+                        recoveryStart[key] = point
+                        break
+                    }
+                }
+            }
+            if (ex * ex + ey * ey <= maxEdgeDist2) {
+                for (point in end - 1 downTo late) {
+                    if (keyDist2[base + point] <= radius2) {
+                        recoveryEnd[key] = point
+                        break
+                    }
+                }
+            }
+        }
+    }
+
+    private fun consider(wf: WordFreq, recover: Boolean, trustStart: Boolean = false) {
         val word = wf.word
         val len = word.length
         if (len < 2) return
@@ -196,7 +250,7 @@ class SwipeDecoder(
             }
             i--
         }
-        if (lastKey < 0 || !isEndKey[lastKey]) return
+        if (lastKey < 0 || (!isEndKey[lastKey] && !(recover && recoveryEnd[lastKey] >= 0))) return
 
         // Key sequence with consecutive repeats collapsed.
         if (seq.size < len) seq = IntArray(len)
@@ -212,16 +266,27 @@ class SwipeDecoder(
                 prev = kk
             }
         }
-        if (letters < 2 || !isStartKey[seq[0]]) return
-
-        if (!passesKeys(m)) return
+        if (letters < 2) return
+        val firstKey = seq[0]
+        val strictEnds = isStartKey[firstKey] && isEndKey[lastKey]
+        val normal = strictEnds && passesKeys(m)
+        if (recover) {
+            if (normal || !passesRecovery(m, firstKey, lastKey, strictEnds)) return
+        } else if (!normal) return
+        val shortlist = if (recover) recovery else matches
+        // With only recovered matches, the deliberate initial contact is stronger evidence than lift.
+        val startPenalty = if (trustStart && !isStartKey[firstKey]) RECOVERED_START_PENALTY else 0f
+        val recoveryPenalty = if (recover) RECOVERY_PENALTY + startPenalty else 0f
 
         // Frequency prior, used to prune before the expensive channels.
         val freq = wf.freq.coerceIn(1, 255)
         // AOSP's byte is already a compressed frequency score. Taking its logarithm again
         // erased useful differences between common words and rare lookalikes.
-        val prior = if (frequencyPrior) W_FREQ * (255f - freq) / 32f else 0f
-        if (bestCount == bestLimit && prior >= bestCost[bestCount - 1]) return
+        val frequencyCost = W_FREQ * (255f - freq) / 32f
+        val prior = recoveryPenalty + if (frequencyPrior) frequencyCost else 0f
+        // Give common words room in the small recovery list. The contextual rank still gets the shape cost.
+        val selectionPenalty = if (recover) frequencyCost else 0f
+        if (prior + selectionPenalty >= shortlist.cutoff) return
 
         // Shape channel.
         if (polyX.size < m) {
@@ -250,11 +315,11 @@ class SwipeDecoder(
         val endDx = ux[SAMPLES - 1] - tx[SAMPLES - 1]
         val endDy = uy[SAMPLES - 1] - ty[SAMPLES - 1]
         cost += 0.35f * (startDx * startDx + startDy * startDy + endDx * endDx + endDy * endDy)
-        if (bestCount == bestLimit && cost >= bestCost[bestCount - 1]) return
+        if (cost + selectionPenalty >= shortlist.cutoff) return
 
         // Location channel.
         cost += W_LOC * orderedLocation(m, filterCount)
-        offer(word, cost)
+        shortlist.offer(word, cost, cost + selectionPenalty)
     }
 
     private fun passesKeys(length: Int): Boolean {
@@ -273,6 +338,25 @@ class SwipeDecoder(
             if (strict == end && withRoundedCorner == end) return false
         }
         return true
+    }
+
+    private fun passesRecovery(length: Int, firstKey: Int, lastKey: Int, strictEnds: Boolean): Boolean {
+        val end = filterCount
+        val stride = end + 1
+        val last = recoveryEnd[lastKey]
+        var strict = recoveryStart[firstKey]
+        if (strict > last) return false
+        var oneCorner = end
+        var twoCorners = end
+        for (i in 1 until length - 1) {
+            val offset = seq[i] * stride
+            // With two good endpoints, a longer word can survive a second clipped interior turn.
+            if (strictEnds) twoCorners = minOf(nearNext[offset + twoCorners], relaxedNearNext[offset + oneCorner])
+            oneCorner = minOf(nearNext[offset + oneCorner], relaxedNearNext[offset + strict])
+            strict = nearNext[offset + strict]
+            if (minOf(strict, oneCorner, twoCorners) > last) return false
+        }
+        return minOf(strict, oneCorner, twoCorners) <= last
     }
 
     private fun warpedShape(): Float {
@@ -320,39 +404,57 @@ class SwipeDecoder(
     // Top-k bookkeeping.
     // ------------------------------------------------------------------------------------------
 
-    private fun resetBest(limit: Int) {
-        if (bestCost.size < limit) {
-            bestCost = FloatArray(limit)
-            bestWord = arrayOfNulls(limit)
-        }
-        bestCount = 0
-        bestLimit = limit
-    }
+    private class Shortlist {
+        private var costs = FloatArray(0)
+        private var priorities = FloatArray(0)
+        private var words = arrayOfNulls<String>(0)
+        private var count = 0
+        private var limit = 0
+        val bestCost get() = if (count == 0) Float.POSITIVE_INFINITY else costs[0]
+        val cutoff get() = if (count == limit) priorities[count - 1] else Float.POSITIVE_INFINITY
 
-    private fun offer(word: String, cost: Float) {
-        for (i in 0 until bestCount) {
-            if (bestWord[i] == word) {
-                if (cost >= bestCost[i]) return
-                // Remove the worse duplicate, then insert normally.
-                for (j in i until bestCount - 1) {
-                    bestCost[j] = bestCost[j + 1]
-                    bestWord[j] = bestWord[j + 1]
-                }
-                bestCount--
-                bestWord[bestCount] = null
-                break
+        fun reset(limit: Int) {
+            if (costs.size < limit) {
+                costs = FloatArray(limit)
+                priorities = FloatArray(limit)
+                words = arrayOfNulls(limit)
             }
+            count = 0
+            this.limit = limit
         }
-        if (bestCount == bestLimit && cost >= bestCost[bestCount - 1]) return
-        var pos = if (bestCount < bestLimit) bestCount else bestCount - 1
-        while (pos > 0 && bestCost[pos - 1] > cost) {
-            bestCost[pos] = bestCost[pos - 1]
-            bestWord[pos] = bestWord[pos - 1]
-            pos--
+
+        fun offer(word: String, cost: Float, priority: Float) {
+            if (priority >= cutoff) return
+            for (i in 0 until count) {
+                if (words[i] == word) {
+                    if (priority >= priorities[i]) return
+                    // Remove the worse duplicate, then insert normally.
+                    costs.copyInto(costs, i, i + 1, count)
+                    priorities.copyInto(priorities, i, i + 1, count)
+                    words.copyInto(words, i, i + 1, count)
+                    count--
+                    words[count] = null
+                    break
+                }
+            }
+            var pos = if (count < limit) count else count - 1
+            while (pos > 0 && priorities[pos - 1] > priority) {
+                costs[pos] = costs[pos - 1]
+                priorities[pos] = priorities[pos - 1]
+                words[pos] = words[pos - 1]
+                pos--
+            }
+            costs[pos] = cost
+            priorities[pos] = priority
+            words[pos] = word
+            if (count < limit) count++
         }
-        bestCost[pos] = cost
-        bestWord[pos] = word
-        if (bestCount < bestLimit) bestCount++
+
+        fun take(recovered: Boolean = false): List<Candidate> {
+            val result = List(count) { Candidate(checkNotNull(words[it]), costs[it], recovered) }
+            words.fill(null, 0, count)
+            return result
+        }
     }
 
     // ------------------------------------------------------------------------------------------
@@ -377,6 +479,8 @@ class SwipeDecoder(
         keyY = FloatArray(keyCount)
         isStartKey = BooleanArray(keyCount)
         isEndKey = BooleanArray(keyCount)
+        recoveryStart = IntArray(keyCount)
+        recoveryEnd = IntArray(keyCount)
         layoutSrc = HashMap(centers)
     }
 
@@ -438,6 +542,13 @@ class SwipeDecoder(
         /** A letter "was passed" if the path comes within this many key widths of its centre. */
         const val PASS_RADIUS = 1.2f
         private const val CORNER_RADIUS = 1.6f
+        private const val EDGE_WINDOW = 1.8f
+        private const val RECOVERY_END_RADIUS = 1.8f
+        private const val MAX_EDGE_DISTANCE = 2.0f
+        private const val CLEAR_MATCH_COST = 0.75f
+        private const val RECOVERY_PENALTY = 0.55f
+        private const val RECOVERED_START_PENALTY = 0.65f
+        private const val RECOVERY_LIMIT = 4
 
         /** Spacing (key widths) of the dense filter path. */
         const val FILTER_STEP = 0.2f

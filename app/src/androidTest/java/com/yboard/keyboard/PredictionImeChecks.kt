@@ -196,6 +196,14 @@ internal class PredictionImeChecks(private val instrumentation: Instrumentation)
                 ime.onKey(KeyDef(KeyType.PERIOD, "."))
                 check(text() == "I will be there.")
             }
+            launch("I want ")
+            onMain {
+                val u = centers.getValue('u')
+                val path = "you".map { centers.getValue(it) } + Pt(u.x - 135f, u.y)
+                ime.onSwipeStart()
+                ime.onSwipe(path, centers, 100f)
+            }
+            await("glide ending between keys") { text() == "I want you" && slots().contains("you") }
             launch("I will be ")
             onMain {
                 touchGlide("there")
@@ -359,7 +367,9 @@ internal class PredictionImeChecks(private val instrumentation: Instrumentation)
             val path = events("glide_path").single()
             check(path.getJSONArray("path").length() > 2)
             val gesture = path.getInt("gestureId")
-            check(events("glide_ranked").single().getInt("gestureId") == gesture)
+            val ranked = events("glide_ranked").single()
+            check(ranked.getInt("gestureId") == gesture)
+            check(ranked.getLong("scoringMs") > 0 && ranked.getLong("workerWaitMs") >= 0)
             check(events("glide_result").single().optString("word") == "there")
             val edits = events("editor_edit")
             check(edits.any { it.optInt("relatedId") == gesture && it.optString("source") == "glide" })

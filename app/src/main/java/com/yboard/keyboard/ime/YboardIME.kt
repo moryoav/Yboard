@@ -1264,12 +1264,14 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
             showModelNote(if (model.downloading) "Downloading model…" else "Download model")
             return
         }
-        val candidates = decoder?.decodeScored(path, keyCenters, keyWidth, 24, includeFrequency = false).orEmpty()
+        val decoded = decoder?.decodeForGlide(path, keyCenters, keyWidth).orEmpty()
+        val candidates = GlideRanking.eligible(decoded)
         trace?.event("glide_decoded") {
             put("gestureId", traceId)
-            put("candidates", JSONArray(candidates.map {
-                JSONObject().put("word", it.word).put("cost", it.cost.takeIf(Float::isFinite))
+            put("candidates", JSONArray(decoded.map {
+                JSONObject().put("word", it.word).put("cost", it.cost.takeIf(Float::isFinite)).put("recovered", it.recovered)
             }))
+            put("scoredCount", candidates.size)
             put("aheadInQueue", pendingSwipes.size)
         }
         if (candidates.isEmpty()) return
@@ -1518,7 +1520,9 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
             put("selectedText", target.selected)
             put("prepared", preparedTicket != null)
         }
-        LocalQwen.rank(context, candidates.map { it.word }, preparedTicket) { result ->
+        var rankTiming: LocalQwen.RankTiming? = null
+        val onTiming: ((LocalQwen.RankTiming) -> Unit)? = if (trace != null) ({ rankTiming = it }) else null
+        LocalQwen.rank(context, candidates.map { it.word }, preparedTicket, onTiming) { result ->
             if (round != localRound) return@rank
             if (currentInputConnection !== connection || !glideAllowed() || glideTarget(connection) != target) {
                 cancelAiPredictions()
@@ -1530,6 +1534,13 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
             trace?.event("glide_ranked") {
                 put("gestureId", swipe.traceId)
                 put("elapsedMs", SystemClock.elapsedRealtime() - started)
+                rankTiming?.let {
+                    put("workerWaitMs", it.workerWaitMs)
+                    put("modelLoadMs", it.modelLoadMs)
+                    put("contextMs", it.contextMs)
+                    put("scoringMs", it.scoringMs)
+                    put("callbackWaitMs", it.callbackWaitMs)
+                }
                 put("modelScores", result.getOrNull()?.let { scores ->
                     scoredWords(candidates.zip(scores.asList()) { candidate, score -> ScoredWord(candidate.word, score) })
                 })
@@ -1537,7 +1548,11 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
                 put("error", result.exceptionOrNull()?.javaClass?.simpleName)
             }
             if (ranked.isEmpty()) {
-                if (swipePending) recognizeNextSwipe() else showModelNote("Model unavailable")
+                when {
+                    swipePending -> recognizeNextSwipe()
+                    result.isFailure -> showModelNote("Model unavailable")
+                    else -> updateSuggestions()
+                }
                 return@rank
             }
             fun cased(word: String) = when (casing) {
