@@ -88,6 +88,37 @@ class SuggesterTest {
     }
 
     @Test
+    fun offersCorrectionsWhileTyping() {
+        val s = english()
+        val partial = s.corrections("coompleti", allowCompletion = true)
+        assertTrue(partial.toString(), "completion" in partial)
+        mapOf(
+            "coompletion" to "completion",
+            "Coompletion" to "Completion",
+            "COOMPLETION" to "COMPLETION",
+            "recieve" to "receive",
+            "speling" to "spelling",
+            "zompletion" to "completion",
+        ).forEach { (typo, word) ->
+            val options = s.corrections(typo, allowCompletion = true)
+            assertTrue("$typo: $options", word in options)
+        }
+        for (word in listOf("completion", "completi", "tom", "tomo")) {
+            assertEquals(word, emptyList<String>(), s.corrections(word, allowCompletion = true))
+        }
+        assertTrue("שלום" in hebrew().corrections("שלומ", allowCompletion = true))
+    }
+
+    @Test
+    fun correctsTheWholeWordWhenRevisiting() {
+        val user = UserWords.inMemory("en").apply { learn("coompletion", 2) }
+        val s = english(user)
+        assertEquals("completion", s.corrections("coompletion", allowCompletion = false).first())
+        assertEquals("keyboard", s.corrections("keyboar", allowCompletion = false).first())
+        assertTrue("completion" in s.corrections("coompletion", allowCompletion = true))
+    }
+
+    @Test
     fun learnsYourWords() {
         val user = UserWords.inMemory("en")
         val s = english(user)

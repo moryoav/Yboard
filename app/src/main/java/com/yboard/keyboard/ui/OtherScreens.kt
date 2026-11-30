@@ -87,7 +87,7 @@ fun TypingScreen(
     var confirmClear by remember { mutableStateOf(false) }
     ScreenScaffold("Typing", onBack) {
         Section("Suggestions") {
-            SwitchRow("Word suggestions", "Show local predictions as you type", settings.suggestions) { b ->
+            SwitchRow("Word suggestions", "Show completions and spelling corrections as you type", settings.suggestions) { b ->
                 Prefs.update { it.copy(suggestions = b) }
             }
             SwitchRow(

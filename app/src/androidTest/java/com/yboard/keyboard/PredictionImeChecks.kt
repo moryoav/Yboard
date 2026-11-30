@@ -263,6 +263,63 @@ internal class PredictionImeChecks(private val instrumentation: Instrumentation)
         } finally { onMain { Prefs.update { saved } } }
     }
 
+    fun checkSpellingSuggestions(): String {
+        Prefs.init(instrumentation.targetContext)
+        val saved = Prefs.current
+        val report = JSONObject()
+        val prefix = "I tried "
+        val typo = "coompletion"
+        val expected = "completion"
+        fun typeLetters(before: String, value: String) {
+            value.forEachIndexed { index, letter ->
+                onMain { ime.onKey(KeyDef(KeyType.CHAR, letter.toString())) }
+                await("typed ${value.take(index + 1)}") { text() == before + value.take(index + 1) }
+            }
+        }
+        try {
+            onMain { Prefs.update { it.copy(language = "en", english = true, hebrew = true,
+                suggestions = true, nextWords = false, autoCaps = false, learnWords = false) } }
+            launch(prefix)
+            report.put("modelReady", QwenModel.selectedState.ready)
+            typeLetters(prefix, "coompleti")
+            await("correction for unfinished typo") { expected in slots() }
+            onMain { report.put("partialStrip", JSONArray(slots())) }
+            typeLetters(prefix + "coompleti", "on")
+            await("correction for complete typo") { text() == prefix + typo && slots().getOrNull(1) == expected }
+            onMain {
+                report.put("fullStrip", JSONArray(slots()))
+                ime.onSuggestion(slots().indexOf(expected))
+            }
+            await("accepted typing correction") { draft() == "$prefix$expected " }
+
+            launch(prefix + typo)
+            onMain { ime.onKey(KeyDef(KeyType.SPACE, " ")) }
+            await("space preserves typed spelling") { draft() == "$prefix$typo " }
+
+            val sentence = "$prefix$typo, then carried on."
+            launch(sentence)
+            val wordEnd = prefix.length + typo.length
+            onMain { ime.currentInputConnection.setSelection(wordEnd, wordEnd) }
+            await("correction at earlier word end") { field("replacement").get(ime) != null && expected in slots() }
+            val inside = prefix.length + 4
+            onMain { ime.currentInputConnection.setSelection(inside, inside) }
+            await("correction inside earlier word") { text() == sentence.take(inside) && expected in slots() }
+            onMain { ime.onSuggestion(slots().indexOf(expected)) }
+            await("correction preserves surrounding draft") { draft() == sentence.replace(typo, expected) }
+
+            onMain { Prefs.update { it.copy(language = "he") } }
+            launch("שלומ")
+            await("Hebrew correction") { "שלום" in slots() }
+            onMain { ime.onSuggestion(slots().indexOf("שלום")) }
+            await("accepted Hebrew correction") { draft() == "שלום " }
+
+            launch("שלומ", options = EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING)
+            onMain { check(slots().isEmpty()) }
+            report.put("passed", "typing, earlier word end and inside, preserved punctuation, Hebrew and private editor")
+            return report.toString()
+        } finally { onMain { Prefs.update { saved } } }
+    }
+
     private fun checkPersonalCompletions(): Boolean {
         val context = instrumentation.targetContext
         val user = UserWords.get(context, "en")

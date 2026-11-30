@@ -44,6 +44,8 @@ class KeyboardSmokeInstrumentation : Instrumentation() {
                 result.putString("result", PredictionImeChecks(this).glideBenchmark())
             } else if (mode == "prediction_ime") {
                 result.putString("result", PredictionImeChecks(this).run())
+            } else if (mode == "spelling_ime") {
+                result.putString("result", PredictionImeChecks(this).checkSpellingSuggestions())
             } else if (mode == "correction_learning") {
                 result.putString("result", PredictionImeChecks(this).checkCorrectionLearning())
             } else if (mode == "typing_diagnostics") {

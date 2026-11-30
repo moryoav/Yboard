@@ -31,13 +31,13 @@ A clean, customizable Android keyboard for English and Hebrew, styled after Gboa
   by the bar height (caption-bar inset on gesture nav, nav-bar inset on 3-button nav).
 
 ## Typing smarts
-- Suggestions + autocorrect (`text/Suggester.kt`): keyboard-aware typo distance, undo with
-  backspace right after a fix, learns your words (`text/UserWords.kt`, on-device only).
+- Spelling corrections use the built-in dictionaries as you type, even without a downloaded
+  model. Tap a correction to apply it. Enable **Learn my words** to learn your vocabulary on-device.
 - Dictionaries: Google's open-source Android keyboard (AOSP LatinIME) word lists, English +
   Hebrew, 60k words each, Apache-2.0 (`assets/dict/`, notices in `assets/licenses/`).
 - Swipe typing works in ordinary text editors even when an app requests no suggestions. Password and numeric fields retain their specialized behavior.
 - Swipe geometry supplies plausible words, then the selected model ranks them using the full sentence. Word frequencies do not rank swipe results. A rejected swipe guess is not learned as an accepted word.
-- Tapping a word accepts it and inserts a space. The selected model supplies next-word predictions and prefix completions using the full current sentence and one preceding sentence.
+- Tap a suggestion while typing to accept it and insert a space. The selected model supplies next-word predictions and prefix completions using the full current sentence and one preceding sentence.
 - Tap inside an earlier word in an editable draft to see replacements. Yboard replaces just that word when you pick a suggestion.
 - A resident model and reusable sentence context reduce repeated work while typing. See [prediction behavior, model provenance and validation](docs/predictions.md).
 - AI models: choose the model and reasoning for each text feature, plus both transcription models. Load available model IDs from your own OpenAI account. Unsupported choices report an error without silently changing the selection.

@@ -116,6 +116,7 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
     private var stickerImage: StickerImage? = null
     private var stickerSource = ""
     private val dictionaries = HashMap<String, Dictionary?>()
+    private val spellingSuggesters = HashMap<Pair<String, Boolean>, Suggester>()
     private val loading = HashSet<String>()
     private var decoder: SwipeDecoder? = null
     private var engineLanguage = ""
@@ -622,6 +623,14 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
     private fun personalWords(language: String = settings.activeLanguage) =
         if (settings.learnWords && learningAllowed) UserWords.get(this, language) else null
 
+    private fun spellingSuggester(language: String): Suggester? {
+        val dictionary = dictionaries[language] ?: return null
+        val personal = personalWords(language)
+        return spellingSuggesters.getOrPut(language to (personal != null)) {
+            Suggester(dictionary, personal ?: UserWords.inMemory(language), language)
+        }
+    }
+
     private fun swipeWordBeforeCursor(): Boolean {
         val ls = lastSwipe ?: return false
         suggestionText?.let { return (ls.cursor == null || ls.cursor == selEnd) && it.endsWith(ls.word) }
@@ -739,22 +748,36 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
     }
 
     private fun renderLocal(input: SentenceContext.Input): Boolean {
-        val words = localCompletions(input)
+        val completions = localCompletions(input)
+        val corrections = typingCorrections(input.prefix, input.before)
+        if (corrections.isNotEmpty()) {
+            val words = (corrections.take(1) + completions.take(1) + corrections.drop(1) + completions.drop(1))
+                .distinctBy(Dictionary::normalize)
+            return renderTypingStrip(input.prefix, words, "spelling")
+        }
+        return renderTypingStrip(input.prefix, completions, if (input.prefix.isEmpty()) "next_word" else "completion")
+    }
+
+    private fun typingCorrections(prefix: String, before: String): List<String> {
+        if (prefix.isEmpty() || before.getOrNull(before.length - prefix.length - 1)?.isDigit() == true) return emptyList()
+        return spellingSuggester(MyWords.languageOf(prefix))?.corrections(prefix, allowCompletion = true).orEmpty()
+    }
+
+    private fun renderTypingStrip(prefix: String, words: List<String>, source: String): Boolean {
         if (words.isEmpty()) return false
         if (root?.toolbar?.suggestionTouchActive == true) {
             val round = localRound
             main.postDelayed({ if (round == localRound) updateSuggestions() }, 32)
             return true
         }
-        val cased = words.map { word ->
-            if (input.prefix.isEmpty() && shift != ShiftState.OFF && settings.activeLanguage == "en")
+        val cased = words.take(3).map { word ->
+            if (prefix.isEmpty() && shift != ShiftState.OFF && settings.activeLanguage == "en")
                 word.replaceFirstChar { it.uppercaseChar() }
             else word
         }
-        currentWord = input.prefix
+        currentWord = prefix
         typedSlot = -1
-        showStrip(listOf(cased.getOrElse(1) { "" }, cased[0], cased.getOrElse(2) { "" }), 1,
-            if (input.prefix.isEmpty()) "next_word" else "completion")
+        showStrip(listOf(cased.getOrElse(1) { "" }, cased[0], cased.getOrElse(2) { "" }), 1, source)
         return true
     }
 
@@ -764,8 +787,7 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
     }
 
     private fun requestLocal(input: SentenceContext.Input) {
-        val model = QwenModel.selectedState
-        if (!model.ready) { showModelNote(if (model.downloading) "Downloading model…" else "Download model"); return }
+        if (!QwenModel.selectedState.ready) return
         val requested = qwenRequested
         if (requested?.sameWord(input) == true && input.prefix.startsWith(requested.prefix, true)) return
         val prior = qwenInput
@@ -804,7 +826,7 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
                 }.onFailure {
                     failedInput = now
                     retryAfter = SystemClock.elapsedRealtime() + 3000
-                    showModelNote("Model unavailable")
+                    if (!renderLocal(now)) showModelNote("Model unavailable")
                 }
             }
         }
@@ -884,16 +906,28 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
         }
         lastSwipe = null
         if (insideWord) { cancelAiPredictions(); clearStrip(); return }
-        val input = localInput() ?: run { cancelAiPredictions(); showModelNote("Sentence too long"); return }
+        val input = localInput()
+        if (input == null) {
+            cancelAiPredictions()
+            val before = suggestionText.orEmpty()
+            val prefix = PredictionContext.prefix(before)
+            val corrections = if (selEnd >= 0) typingCorrections(prefix, before) else emptyList()
+            if (!renderTypingStrip(prefix, corrections, "spelling")) showModelNote("Sentence too long")
+            return
+        }
         if (input.context.isBlank() && input.prefix.isEmpty()) { cancelAiPredictions(); clearStrip(); return }
         if (input.prefix.isEmpty() && !settings.nextWords) { cancelAiPredictions(); clearStrip(); return }
         if (qwenInput?.sameWord(input) == false) { qwenInput = null; qwenWords = emptyList() }
-        val engine = LocalQwen.status.value
-        if (!renderLocal(input)) showModelNote(when {
-            qwenInput == input -> "No prediction"
-            engine.model == predictionModel && engine.loading -> "Loading model…"
-            else -> "Predicting…"
-        })
+        if (!renderLocal(input)) {
+            val model = QwenModel.selectedState
+            val engine = LocalQwen.status.value
+            showModelNote(when {
+                !model.ready -> if (model.downloading) "Downloading model…" else "Download model"
+                qwenInput == input -> "No prediction"
+                engine.model == predictionModel && engine.loading -> "Loading model…"
+                else -> "Predicting…"
+            })
+        }
         requestLocal(input)
     }
 
@@ -1419,8 +1453,9 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
         }
 
         ensureDictionary(target.language)
-        val user = if (settings.learnWords) UserWords.get(this, target.language) else UserWords.inMemory(target.language)
-        val options = Suggester(dictionaries[target.language], user, target.language).suggest(span.word, 12).suggestions
+        val suggester = spellingSuggester(target.language)
+        val corrections = suggester?.corrections(span.word, allowCompletion = false).orEmpty()
+        val options = corrections.ifEmpty { suggester?.suggest(span.word, 12)?.suggestions.orEmpty() }
         showReplacementOptions(target, options)
         if (options.size > 1 && QwenModel.selectedState.ready) {
             val leftContext = SentenceContext.capture(beforeWord, target.start).let { it.context + it.prefix }

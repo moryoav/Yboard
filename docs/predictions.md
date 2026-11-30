@@ -12,9 +12,11 @@ the active model, Yboard switches to another installed model when available.
 After removing the last model, download a model to resume predictions and glide
 typing. Removed models can be downloaded again from the same screen.
 
-While typing, the selected model supplies and ranks word suggestions. The dictionary
-can supply their established spelling. Explicit text shortcuts and email helper buttons
-remain available.
+While typing, the strip can offer spelling corrections alongside the selected model's
+completions. The built-in English and Hebrew dictionaries handle extra, missing, swapped,
+and mistyped letters, including in unfinished words. These corrections work without a
+downloaded model. Tap a correction to apply it. Press space to keep the spelling you typed.
+Explicit text shortcuts and email helper buttons remain available.
 With **Learn my words** enabled, Yboard gives frequently used words a small,
 capped boost among the model's typed-prefix completions and plausible glide
 matches. Learned vocabulary can also supply names to the gesture lexicon.
@@ -51,7 +53,7 @@ Tapping inside an earlier word in an editable draft opens replacement suggestion
 automatically. The replacements stay available when the caret moves from inside the
 word to its end. Yboard can reuse recent glide alternatives from the current editing
 session. For other words, it offers nearby spellings from its English or Hebrew
-dictionary and ranks them with the selected model when available. Accepting a
+dictionary and uses the selected model to order alternatives when available. Accepting a
 replacement edits only the target word and preserves surrounding text.
 
 Password, private-learning, number, phone and incompatible editor fields do not feed
@@ -88,6 +90,7 @@ swipe word scoring. `qwen_switch` checks both engines, cancellation during a swi
 availability of both downloaded models. `prediction_ime` drives the real service in a
 separate synthetic editor to check completion, consecutive suggestion acceptance,
 literal typing, full context, glide ranking, cancellation and private/password fields.
+`spelling_ime` checks corrections during typing and when revisiting a word in the draft.
 These fixtures do not establish broad language accuracy. Phone latency must be measured
 on the actual device.
 

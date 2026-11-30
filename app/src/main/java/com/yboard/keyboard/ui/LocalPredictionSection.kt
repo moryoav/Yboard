@@ -30,7 +30,7 @@ fun LocalPredictionSection() {
     var modelToRemove by rememberSaveable { mutableStateOf<QwenModel.Variant?>(null) }
     Section("Local predictions", searchable = true) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp)) {
-            Text("The selected model powers word suggestions and swipe typing offline.", style = MaterialTheme.typography.bodyMedium)
+            Text("The selected model powers completions, next-word predictions, and swipe typing offline.", style = MaterialTheme.typography.bodyMedium)
         }
         Column(Modifier.selectableGroup()) {
             QwenModel.Variant.entries.forEachIndexed { index, variant ->
@@ -108,7 +108,7 @@ fun LocalPredictionSection() {
         val consequence = when {
             catalog.selected != variant -> ""
             fallback != null -> " Yboard will switch to ${fallback.label}."
-            else -> " Download a model to resume word suggestions and glide typing."
+            else -> " Download a model to resume completions, next-word predictions, and glide typing."
         }
         AlertDialog(
             onDismissRequest = { modelToRemove = null },

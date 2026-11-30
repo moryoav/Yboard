@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.19.0
+
+- Added spelling corrections to the suggestion strip while typing, including for unfinished words in English and Hebrew.
+- Improved spelling suggestions when revisiting a word and kept corrections available without a downloaded model.
+
 ## 1.18.1
 
 - Improved glide recognition for swipes that start or end near the intended key, and gave sentence context more weight when the first choice fits poorly.

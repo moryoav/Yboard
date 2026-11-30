@@ -29,6 +29,8 @@ class Suggester(
     )
 
     private val positions: Map<Char, Pair<Float, Float>> = keyPositions(language)
+    private val spellingLetters = positions.keys.filter(Char::isLetter) +
+        if (language == "he") listOf('\'', '׳', '״') else listOf('\'')
     private var cachedRevision = -1L
     private val recent = object : LinkedHashMap<Pair<String, Int>, Result>(8, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Pair<String, Int>, Result>?) = size > 8
@@ -44,6 +46,69 @@ class Suggester(
         return recent.getOrPut(typed to limit) { compute(typed, limit) }
     }
 
+    /** Looks up single edits of a whole word or of the part that has been typed so far. */
+    fun corrections(typed: String, allowCompletion: Boolean, limit: Int = 3): List<String> {
+        val dictionary = dict ?: return emptyList()
+        val norm = Dictionary.normalize(typed)
+        if (norm.length !in 3..32 || dictionary.contains(norm) || user.isMine(norm)) return emptyList()
+
+        // A plausible exact completion should beat a speculative spelling change.
+        val exactScore = if (allowCompletion) {
+            (dictionary.completions(norm, limit) + user.knownWithPrefix(norm))
+                .filterNot { it.word.equals(typed, ignoreCase = true) }.maxOfOrNull {
+                    spellingScore(Dictionary.normalize(it.word), it.freq, 0.0, it.word.length - norm.length)
+                }
+        } else null
+        val scores = HashMap<String, Double>()
+        fun consider(word: WordFreq, prefix: String, editCost: Double) {
+            val key = Dictionary.normalize(word.word)
+            if (key == norm || allowCompletion && key.startsWith(norm)) return
+            val score = spellingScore(key, word.freq, editCost, key.length - prefix.length)
+            if (exactScore != null && score <= exactScore) return
+            if (score > (scores[word.word] ?: Double.NEGATIVE_INFINITY)) scores[word.word] = score
+        }
+        fun lookup(edited: String, cost: Double) {
+            val spelling = dictionary.spelling(edited)
+            if (allowCompletion) {
+                dictionary.completions(edited, limit + 1).forEach { consider(it, edited, cost) }
+            } else if (spelling != null) {
+                consider(WordFreq(spelling, dictionary.freqOf(edited)), edited, cost)
+            }
+            if (spelling == null && user.isKnown(edited)) {
+                user.spelling(edited)?.let { consider(WordFreq(it, 0), edited, cost) }
+            }
+        }
+
+        for (i in norm.indices) {
+            val left = norm.substring(0, i)
+            val right = norm.substring(i + 1)
+            val letter = norm[i]
+            // An extra keystroke, an adjacent swap, or a wrong letter.
+            lookup(left + right, indelCost(norm, i))
+            if (right.isNotEmpty() && letter != right[0]) {
+                lookup(left + right[0] + letter + right.substring(1), TRANSPOSE_COST)
+            }
+            for (replacement in spellingLetters) {
+                if (replacement != letter) lookup(left + replacement + right, subCost(letter, replacement))
+            }
+        }
+        for (i in 0..norm.length) {
+            // A missed key, including a missed doubled letter or an apostrophe.
+            val left = norm.substring(0, i)
+            val right = norm.substring(i)
+            for (letter in spellingLetters) {
+                val edited = left + letter + right
+                lookup(edited, indelCost(edited, i))
+            }
+        }
+
+        return scores.entries.sortedWith(compareByDescending<Map.Entry<String, Double>> { it.value }.thenBy { it.key })
+            .take(limit).map { applyCase(typed, it.key) }
+    }
+
+    private fun spellingScore(norm: String, frequency: Int, editCost: Double, suffixLength: Int): Double =
+        ln(combinedFreq(norm, frequency) + 1.0) - 2.4 * editCost - 0.32 * suffixLength
+
     private fun compute(typed: String, limit: Int): Result {
         val norm = Dictionary.normalize(typed)
         val known = isKnown(typed)
@@ -54,9 +119,7 @@ class Suggester(
         val scored = HashMap<String, Pair<Double, Double>>()
         fun consider(wf: WordFreq, dist: Double, completion: Boolean) {
             val wn = Dictionary.normalize(wf.word)
-            val freq = combinedFreq(wn, wf.freq)
-            var score = ln(freq + 1.0) - 2.4 * dist
-            if (completion) score -= 0.32 * (wn.length - n)
+            var score = spellingScore(wn, wf.freq, dist, if (completion) wn.length - n else 0)
             if (wn == norm) score += 2.0
             val spelling = user.spelling(wn)?.takeIf { dict.spelling(wn) == null } ?: wf.word
             val prev = scored[spelling]
@@ -165,7 +228,7 @@ class Suggester(
                     prev[j - 1] + subCost(a[i - 1], b[j - 1]),
                 )
                 if (i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1]) {
-                    v = minOf(v, prev2[j - 2] + 0.6)
+                    v = minOf(v, prev2[j - 2] + TRANSPOSE_COST)
                 }
                 cur[j] = v
                 if (v < rowMin) rowMin = v
@@ -177,6 +240,7 @@ class Suggester(
     }
 
     companion object {
+        private const val TRANSPOSE_COST = 0.6
         private val finals = mapOf('ך' to 'כ', 'ם' to 'מ', 'ן' to 'נ', 'ף' to 'פ', 'ץ' to 'צ')
         private val finalsReverse = finals.entries.associate { it.value to it.key }
 
