@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.19.3
+
+- Fixed spoken word replacements getting stuck in the toolbar while waiting for the last word of the command.
+- Added a recording retry when live transcription finishes a replacement command without both words.
+
 ## 1.19.2
 
 - Restored the keyboard shortcuts, including the microphone, when opening an empty message composer.

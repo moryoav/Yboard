@@ -86,6 +86,7 @@ class VoiceTyping(
         var final: String? = null
         var done = false
         var literal = false
+        var retryFromRecording = false
         /** The phrase's recording (phrase-by-phrase mode), to ask again if it came back in another language. */
         var audio: ByteArray? = null
         var retried = false
@@ -278,6 +279,7 @@ class VoiceTyping(
             val quick = LocalCommands.quickEndFrames(command)
             val frames = when {
                 quick > 0 -> quick
+                VoiceEdits.isIncompleteReplacement(command) -> maxOf(options.commandPauseFrames, INCOMPLETE_EDIT_PAUSE_FRAMES)
                 LocalCommands.trailingSend(shown) != null || LocalCommands.isTextEdit(command) ||
                     VoiceEdits.looksLikeCommand(command) -> options.commandPauseFrames
                 else -> 0
@@ -289,6 +291,19 @@ class VoiceTyping(
 
     override fun onCompleted(itemId: String, transcript: String) {
         val p = phraseFor(itemId) ?: return
+        if (p.done) return
+        if (smartCommands && p.audio?.isNotEmpty() == true) {
+            val heard = transcript.ifBlank { p.shown }
+            val command = LocalCommands.trailingEdit(heard)?.second ?: heard
+            if (VoiceEdits.isIncompleteReplacement(command)) {
+                // The recording may contain the operand that the live transcript missed.
+                p.final = heard
+                p.retryFromRecording = true
+                p.watchdog++
+                pump()
+                return
+            }
+        }
         finishPhrase(p, transcript)
     }
 
@@ -430,13 +445,22 @@ class VoiceTyping(
                     if (e is OpenAi.ApiError && e.code in setOf(401, 403, 429)) { fail(OpenAi.friendly(e)); return@post }
                     host.showMessage("Couldn't finish a recorded phrase. Words already received were kept. ${OpenAi.friendly(e)}")
                 }
-                val heard = result.getOrNull()
+                val heard = result.getOrNull()?.let {
+                    if (p.retryFromRecording) recoverReplacement(p.shown, it) else it
+                }
                 if (heard != null && heard.isBlank() && p.shown.isNotBlank()) {
                     host.showMessage("The recording returned no words. The live words were kept.")
                 }
                 finishPhrase(p, heard?.takeIf { it.isNotBlank() } ?: p.shown)
             }
         }
+    }
+
+    private fun recoverReplacement(prior: String, heard: String): String? {
+        val command = LocalCommands.trailingEdit(heard)?.second ?: heard
+        if (!VoiceEdits.isCompleteReplacement(command) || !LocalCommands.isTextEdit(command)) return null
+        val dictated = LocalCommands.trailingEdit(prior)?.first ?: return command
+        return "$dictated $command"
     }
 
     // ------------------------------------------------------- applying phrases
@@ -448,7 +472,7 @@ class VoiceTyping(
             val head = phrases.values.firstOrNull() ?: break
             if (!head.done) {
                 // The next recording gets the words just committed by the previous one as context.
-                if (phraseMode && head.audio != null) transcribeRecording(head)
+                if ((phraseMode || head.retryFromRecording) && head.audio != null) transcribeRecording(head)
                 break
             }
             phrases.remove(head.id)
@@ -484,6 +508,10 @@ class VoiceTyping(
         LocalCommands.trailingEdit(spoken)?.let { (words, command) ->
             insertDictation(LocalCommands.spokenPunctuation(words))
             handlePhrase(command)
+            return
+        }
+        if (VoiceEdits.isIncompleteReplacement(spoken)) {
+            host.showMessage("Yboard couldn't hear the full word replacement.")
             return
         }
         // 1) Simple commands, instantly and without the internet.
@@ -831,6 +859,7 @@ class VoiceTyping(
             sending != null -> "Sending…"
             stopping -> "Finishing…"
             thinking != null -> "Working on “${thinking!!.take(40)}”…"
+            phrases.values.firstOrNull()?.retryFromRecording == true -> "Finishing the edit…"
             heard != null -> "“${heard.take(48)}”"
             !connected -> "Connecting…"
             phraseMode && phrases.isNotEmpty() -> "Transcribing recording…"
@@ -842,6 +871,7 @@ class VoiceTyping(
     companion object {
         private const val TAG = "YboardVoice"
         private const val MAX_TEXT = 1000
+        private const val INCOMPLETE_EDIT_PAUSE_FRAMES = 50 // Give the speaker 1 s for the missing word.
         private const val SEND_FIRST_DELAY = 250L
         private const val SEND_RETRY_DELAY = 300L
         private const val SEND_CHECK_DELAY = 500L

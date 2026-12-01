@@ -308,6 +308,24 @@ class VoiceTest {
     }
 
     @Test
+    fun wordReplacementsCanFinishAudioBeforeTheLastWordArrives() {
+        val draft = "This will cost 5000 dollars."
+        for (command in listOf("Replace the word dollars", "Replace the word dollars into",
+            "Change dollars to", "Replace dollars with the word")) {
+            assertTrue(command, VoiceEdits.isIncompleteReplacement(command))
+            assertFalse(command, VoiceEdits.looksLikeCommand(command))
+            assertNull(LocalCommands.preview(command, smart = true))
+            assertEquals(draft to command, LocalCommands.trailingEdit("$draft $command"))
+            assertEquals(draft, LocalCommands.preview("$draft $command", smart = true))
+        }
+        val command = "Replace the word dollars into euros."
+        assertTrue(VoiceEdits.isCompleteReplacement(command))
+        assertEquals(VoiceEdit("dollars.", "euros."), LocalCommands.match(command, draft, null)?.edit)
+        assertFalse(VoiceEdits.isIncompleteReplacement("Replace the battery"))
+        assertNull(LocalCommands.trailingEdit("I need to replace the word processor."))
+    }
+
+    @Test
     fun spokenPunctuationBecomesSymbols() {
         assertEquals("Hi?", LocalCommands.spokenPunctuation("Hi question mark"))
         assertEquals("Hi?", LocalCommands.spokenPunctuation("Hi, question mark."))

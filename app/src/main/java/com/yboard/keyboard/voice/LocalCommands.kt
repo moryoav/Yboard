@@ -300,12 +300,13 @@ object LocalCommands {
     )
     private val correctionLeadIn = Regex("""(?:[ \t]+(?:instead of that|no|oops|actually|okay)[ \t]*[,;]?)+$""", RegexOption.IGNORE_CASE)
 
-    /** Splits a finished edit from dictation, even if the transcriber omitted the pause. */
+    /** Splits an edit from dictation, even if the transcriber omitted the pause. */
     fun trailingEdit(spoken: String): Pair<String, String>? {
+        fun hasEdit(phrase: String) = isTextEdit(phrase) || VoiceEdits.isIncompleteReplacement(phrase)
         val body = spoken.trimEnd()
-        if (isTextEdit(body)) return null
+        if (hasEdit(body)) return null
         val separators = sentenceBreaks(body).toList()
-        val separated = separators.firstOrNull { isTextEdit(body.substring(it.range.last + 1)) }
+        val separated = separators.firstOrNull { hasEdit(body.substring(it.range.last + 1)) }
         val inline = editWord.findAll(body).firstNotNullOfOrNull { token ->
             if (token.value.lowercase() !in editingVerbs) return@firstNotNullOfOrNull null
             val start = token.range.first
@@ -315,7 +316,7 @@ object LocalCommands {
             val prior = editWord.findAll(left).lastOrNull()?.value?.lowercase()?.replace('’', '\'')
             if (left.last() !in ".!?…" && prior in editIntroductions) return@firstNotNullOfOrNull null
             val tail = body.substring(start)
-            if (isTextEdit(tail)) Triple(start, left, tail) else null
+            if (hasEdit(tail)) Triple(start, left, tail) else null
         }
         if (inline != null && (separated == null || inline.first < separated.range.last + 1)) {
             return inline.second to inline.third

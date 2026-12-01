@@ -81,7 +81,27 @@ object VoiceEdits {
         "מחק", "מחקי", "למחוק", "בטל", "החלף", "תחליף", "תחליפי", "תשנה", "תשני", "תתקן", "תקן את", "תתרגם",
         "תוסיף", "תשים", "תוריד", "תמחוק",
     )
-    private val wordReplacement = Regex("(?:replace .+ (?:with|by)|change .+ (?:to|into))(?: (.+))?")
+    private val wordReplacement = Regex("(?:replace|change) .+? (?:with|by|to|into)(?: (.+))?")
+    private val namedWordWithoutReplacement = Regex("(?:replace|change) the word(?: \\S+)?")
+
+    private fun isIncompleteReplacement(words: String, replacement: MatchResult?): Boolean {
+        val newWord = replacement?.groupValues?.get(1)
+        return namedWordWithoutReplacement.matches(words) || newWord == "" || newWord == "the word"
+    }
+
+    /** Enough of a word edit to finish the audio on a pause, with an operand still pending. */
+    fun isIncompleteReplacement(spoken: String): Boolean {
+        if (LocalCommands.startsWithQuote(spoken)) return false
+        val words = LocalCommands.normalize(spoken, trimTrailingFillers = false)
+        return isIncompleteReplacement(words, wordReplacement.matchEntire(words))
+    }
+
+    fun isCompleteReplacement(spoken: String): Boolean {
+        if (LocalCommands.startsWithQuote(spoken)) return false
+        val words = LocalCommands.normalize(spoken, trimTrailingFillers = false)
+        val replacement = wordReplacement.matchEntire(words) ?: return false
+        return !isIncompleteReplacement(words, replacement)
+    }
 
     /**
      * An edit must start like an instruction. Words such as "replace" inside ordinary
@@ -91,7 +111,8 @@ object VoiceEdits {
         if (LocalCommands.startsWithQuote(spoken)) return false
         val words = LocalCommands.normalize(spoken, trimTrailingFillers = false)
         val replacement = wordReplacement.matchEntire(words)
-        return (replacement != null && (preview || replacement.groups[1] != null)) ||
+        val incomplete = isIncompleteReplacement(words, replacement)
+        return (if (incomplete) preview else replacement != null) ||
             commandStarts.any { words == it || words.startsWith("$it ") }
     }
 }

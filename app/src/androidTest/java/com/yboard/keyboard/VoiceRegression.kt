@@ -81,6 +81,13 @@ object VoiceRegression {
         var micPending = false
         var micStopped = false
         var status: String? = null
+        private val vad = Vad(idleFrames = 0)
+        private val vadSink = object : Vad.Sink {
+            override fun audio(frame: ShortArray) = micListener.onAudio(Wav.toBytes(frame))
+            override fun phraseEnd() = micListener.onPhraseEnd()
+            override fun longSilence() = error("Auto-stop is disabled for this test")
+            override fun level(level: Float) = Unit
+        }
         private val hebrewDictionary by lazy { checkNotNull(Dictionary.load(context, "he")) }
         val voice = VoiceTyping("synthetic-test-key", languages, "en", smart, this,
             vocabulary = namePairs.flatMap { listOf(it.first, it.second) }, namePairs = namePairs,
@@ -101,6 +108,7 @@ object VoiceRegression {
                         }
                         override fun setCommandPause(frames: Int) {
                             pauseHints.add(frames)
+                            vad.quickEndFrames = frames
                         }
                     }
                 }
@@ -135,6 +143,11 @@ object VoiceRegression {
         override fun isDictionaryWord(word: String): Boolean? =
             if (MyWords.languageOf(word) == "he") hebrewDictionary.contains(Dictionary.normalize(word)) else null
         fun audio() { micPending = true; micListener.onAudio(ByteArray(24000) { 1 }) }
+        fun speak() = repeat(45) { vad.process(ShortArray(480) { 4000 }, vadSink) }
+        fun pause(ms: Int) {
+            repeat(ms / 20) { vad.process(ShortArray(480), vadSink) }
+            clock.advance(ms.toLong())
+        }
         fun phrase() { audio(); micPending = false; micListener.onPhraseEnd(); clock.advance() }
         fun finish(id: String, words: String) { voice.onCommitted(id); voice.onCompleted(id, words); clock.advance() }
         fun text() = if (remoteEditor == null) editor.content.toString()
@@ -145,12 +158,19 @@ object VoiceRegression {
     fun checkComposer(context: Context, connection: InputConnection) {
         val f = Fixture(context, remoteEditor = connection)
         try {
-            val draft = "The tuition is five thousand shekels a day. I will pay tomorrow"
+            val draft = "The tuition is five thousand dollars a day. I will pay tomorrow"
             val commands = " Remove the last sentence Change day to month"
             f.audio(); f.voice.onDelta("composer", draft + commands)
-            check(f.text() == "The tuition is 5000 shekels a day. I will pay tomorrow") { f.text() }
+            check(f.text() == "The tuition is 5000 dollars a day. I will pay tomorrow") { f.text() }
             f.phrase(); f.finish("composer", draft + commands)
-            check(f.text() == "The tuition is 5000 shekels a month." && f.commandCalls == 0) { f.text() }
+            check(f.text() == "The tuition is 5000 dollars a month." && f.commandCalls == 0) { f.text() }
+
+            val commitsBeforeCommand = f.commits.size
+            f.speak(); f.voice.onDelta("currency", "Change the word dollars into")
+            f.pause(1_500)
+            check(f.commits.size == commitsBeforeCommand + 1) { "The editor's replacement did not commit" }
+            f.finish("currency", "Change the word dollars into euros.")
+            check(f.text() == "The tuition is 5000 euros a month." && f.commandCalls == 0) { f.text() }
         } finally { f.close() }
     }
 
@@ -378,6 +398,44 @@ object VoiceRegression {
             check(f.text() == "The tuition is 5000 shekels a day." && f.commandCalls == 0) { f.text() }
             f.phrase(); f.finish("replace", "Change the word day to month")
             check(f.text() == "The tuition is 5000 shekels a month." && f.commandCalls == 0) { f.text() }
+        })
+        scenario({ f ->
+            val draft = "I'm testing dictation with numbers. This will cost 5000 dollars."
+            f.phrase(); f.finish("draft", draft)
+            val commitsBeforeCommand = f.commits.size
+            f.speak(); f.voice.onDelta("currency", "Replace the word dollars with")
+            check(f.status == "“Replace the word dollars with”" && f.text() == draft) { f.status.orEmpty() }
+            f.pause(2_000)
+            check(f.commits.size == commitsBeforeCommand + 1) { "The displayed edit never committed the audio turn" }
+            // The service can hold the replacement word until this audio turn is committed.
+            f.finish("currency", "Replace the word dollars with euros.")
+            check(f.text() == draft.replace("dollars", "euros") && f.voice.isActive && f.commandCalls == 0) { f.text() }
+        })
+        scenario({ f ->
+            val draft = "This will cost five thousand dollars"
+            val incomplete = "$draft Change the word dollars into"
+            f.speak(); f.voice.onDelta("currency", incomplete)
+            check(f.text() == "This will cost 5000 dollars") { f.text() }
+            f.pause(1_500)
+            check(f.commits.size == 1)
+            f.results.add("Change the word dollars into euros.")
+            f.finish("currency", incomplete)
+            f.voice.onCompleted("currency", "$draft Change the word dollars into euros.")
+            check(f.text() == "This will cost 5000 euros" && f.fileCalls == 1 && f.commandCalls == 0) { f.text() }
+        })
+        scenario({ f ->
+            val draft = "This will cost 5000 dollars."
+            f.phrase(); f.finish("draft", draft)
+            f.speak(); f.voice.onDelta("currency", "Replace the word dollars")
+            f.pause(600)
+            check(f.commits.size == 1 && f.text() == draft) { "An unfinished command closed too early" }
+            f.speak(); f.voice.onDelta("currency", " with")
+            f.pause(1_500)
+            check(f.commits.size == 2)
+            f.results.add("Send.")
+            f.finish("currency", "Replace the word dollars with.")
+            check(f.text() == draft && f.sends == 0 && f.fileCalls == 1 && f.commandCalls == 0) { f.text() }
+            check(f.messages.any { "full word replacement" in it })
         })
         scenario({ f ->
             f.voice.onClosed("offline", 0); f.clock.advance()
