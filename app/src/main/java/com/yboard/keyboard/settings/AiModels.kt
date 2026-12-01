@@ -2,14 +2,21 @@ package com.yboard.keyboard.settings
 
 import org.json.JSONObject
 
-enum class AiFeature(val title: String, val defaultModel: String, val text: Boolean = true) {
+enum class AiFeature(
+    val title: String,
+    val defaultModel: String,
+    val text: Boolean = true,
+    val defaultEffort: String = "none",
+) {
     PREDICTION("Next-word predictions", "gpt-6-luna"),
+    REVIEW("Dictation review", "gpt-6-luna", defaultEffort = "high"),
+    // Retain the old identifiers for the usage history and saved preferences.
     COMMAND("Voice commands", "gpt-6.1-terra"),
     SPRINKLE("Emoji sprinkle", "gpt-6.1-terra"),
     SPELLING("Name spellings", "gpt-6.1-terra"),
     LIVE("Live transcription", "gpt-live-transcribe", false),
-    FILE("Recorded transcription fallback", "gpt-transcribe", false),
-    STICKER("Sticker images", "gpt-image-2.6-flare", false),
+    FILE("Recorded transcription", "gpt-transcribe", false),
+    STICKER("Sticker images", "gpt-image-2.6-flare", false, defaultEffort = "low"),
 }
 
 data class AiModel(val model: String, val effort: String = "none") {
@@ -20,7 +27,7 @@ data class AiModel(val model: String, val effort: String = "none") {
 }
 
 data class AiModels(val choices: Map<AiFeature, AiModel> = emptyMap()) {
-    operator fun get(feature: AiFeature): AiModel = choices[feature] ?: AiModel(feature.defaultModel, if (feature == AiFeature.STICKER) "low" else "none")
+    operator fun get(feature: AiFeature): AiModel = choices[feature] ?: AiModel(feature.defaultModel, feature.defaultEffort)
     fun with(feature: AiFeature, choice: AiModel) = copy(choices = choices + (feature to choice))
     fun toJson() = JSONObject().apply {
         choices.forEach { (feature, choice) ->
@@ -30,13 +37,17 @@ data class AiModels(val choices: Map<AiFeature, AiModel> = emptyMap()) {
 
     companion object {
         val efforts = listOf("none", "minimal", "low", "medium", "high", "xhigh", "max", "default")
-        fun effortsFor(model: String) = if (model.startsWith("gpt-6")) efforts.filterNot { it == "minimal" } else efforts
+        fun effortsFor(model: String) = when {
+            model.startsWith("gpt-6.2") || model.startsWith("gpt-6.1-sol") -> efforts - setOf("none", "minimal")
+            model.startsWith("gpt-6") -> efforts - "minimal"
+            else -> efforts
+        }
         fun fromJson(o: JSONObject?): AiModels {
             if (o == null) return AiModels()
             return AiModels(AiFeature.entries.mapNotNull { feature ->
                 val entry = o.optJSONObject(feature.name) ?: return@mapNotNull null
                 val model = entry.optString("model").trim().takeIf { it.isNotEmpty() } ?: return@mapNotNull null
-                feature to AiModel(model, entry.optString("effort", "none").takeIf { it in efforts } ?: "none")
+                feature to AiModel(model, entry.optString("effort").takeIf { it in efforts } ?: feature.defaultEffort)
             }.toMap())
         }
     }

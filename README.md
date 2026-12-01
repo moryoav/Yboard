@@ -40,7 +40,7 @@ A clean, customizable Android keyboard for English and Hebrew, styled after Gboa
 - Tap a suggestion while typing to accept it and insert a space. The selected model supplies next-word predictions and prefix completions using the full current sentence and one preceding sentence.
 - Tap inside an earlier word in an editable draft to see replacements. Yboard replaces just that word when you pick a suggestion.
 - A resident model and reusable sentence context reduce repeated work while typing. See [prediction behavior, model provenance and validation](docs/predictions.md).
-- AI models: choose the model and reasoning for each text feature, plus both transcription models. Load available model IDs from your own OpenAI account. Unsupported choices report an error without silently changing the selection.
+- Choose a model and reasoning level for each cloud text feature in AI models. Load available model IDs from your OpenAI account.
 - AI usage and cost: the AI models screen shows input, output and cached token totals with USD cost estimates for today, the last 7 days and the last 30 days. A model breakdown is available. Cache-write charges and duration-billed speech are included separately.
 - AI stickers: type a message and tap **Sticker** beside the microphone, then preview, recreate or send it. Choose the image model and supported planning level in AI models. The draft is preserved. WhatsApp receives its native sticker type; other apps control how they handle the image. See [AI stickers](docs/stickers.md).
 - Slide-left-on-backspace deletes whole words.
@@ -50,22 +50,11 @@ A clean, customizable Android keyboard for English and Hebrew, styled after Gboa
   RGB lights, 6 synthesized click sounds (`res/raw/key_*.wav`).
 
 ## AI voice typing (OpenAI, your own key)
-- Yboard app → Voice typing: paste an OpenAI API key (stored encrypted with the Android Keystore,
-  excluded from backups, never logged; API-key-looking text is kept out of clipboard history),
-  allow the microphone, pick languages, smart commands on/off.
-- Keyboard mic: live words via Realtime transcription (`gpt-live-transcribe`, WebSocket,
-  24 kHz PCM), shown underlined as you talk. Hesitations stay in the same transcription turn so the
-  model can place punctuation using the words on both sides. If live transcription is unavailable,
-  Yboard transcribes buffered recordings with `gpt-transcribe`.
-- Listening preferences: Faster / Balanced / More accurate transcription, a 250–1500 ms voice command pause,
-  and automatic stop after 8, 15 or 30 seconds of silence, or Never. Balanced and 15 seconds are the defaults.
-- Unfinished phrases stay in memory until confirmed, so slow or disconnected live sessions can recover them in order.
-  Tapping the mic waits for pending words; typing a key, moving the cursor or closing the keyboard ends immediately.
-- Smart commands off types command words literally, including punctuation and send commands.
-- Commands ("delete that", "question mark", "new line", "תמחק את זה"): phrases that look like
-  commands go to the selected model (default `gpt-6.1-terra`, Responses API, structured output), which returns
-  `{remove, insert}`; `remove` must match the end of the text or nothing is deleted.
-- Word predictions stay on the device. Other AI features use the internet; the microphone is used only during voice typing. Passwords and fields requesting no personalized learning do not feed prediction requests or learning. Code: `voice/`.
+- In Voice typing, add your OpenAI API key, allow the microphone, and choose the languages you speak. The key is encrypted with Android Keystore and excluded from backups and clipboard history.
+- Tap the keyboard microphone to record. The waveform follows the audio level. Tap the Stop button to submit the recording to `gpt-transcribe` and see the processing animation.
+- The review model receives the full transcript and active draft. It applies spoken edits and inserts dictation at the cursor or selection. For example, “It costs five thousand dollars. Change dollars to euros.” becomes “It costs 5000 euros.”
+- Change the review model and reasoning in **AI models → Dictation review**. The default is `gpt-6-luna` with High reasoning.
+- Typing a key, moving the cursor, or closing the keyboard cancels voice typing. Send the finished draft using the app's Send button.
 
 ## Code map
 - `ime/YboardIME.kt` — the keyboard service (typing, shift, enter, panels)

@@ -17,16 +17,9 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.TimeUnit
 
-/**
- * Talks to OpenAI with the user's own API key.
- * - Live words: Realtime transcription over a WebSocket ([LIVE_MODEL], see [LiveTranscriber]).
- * - Fallback: one recording per phrase to /v1/audio/transcriptions ([FILE_MODEL]).
- * - Commands: a small, fast text model turns "delete that" into a [VoiceEdit] (/v1/responses).
- */
+/** Talks to OpenAI with the user's own API key. */
 object OpenAi {
     const val API = "https://api.openai.com/v1"
-    const val LIVE_URL = "wss://api.openai.com/v1/realtime?intent=transcription"
-    val LIVE_MODEL: String get() = Prefs.current.aiModels[AiFeature.LIVE].model
     val FILE_MODEL: String get() = Prefs.current.aiModels[AiFeature.FILE].model
     const val SAMPLE_RATE = 24000
 
@@ -36,7 +29,7 @@ object OpenAi {
         "Add punctuation automatically, " +
             "even when the speaker does not name it. Use the meaning of the words to place commas and sentence breaks. " +
             "Use commas for lists and introductory clauses, periods after complete statements, and question marks after questions. " +
-            "Keep a sentence together through hesitations and audio cuts when the words continue the same thought. " +
+            "Keep a sentence together through hesitations when the words continue the same thought. " +
             "Decide whether a thought is complete from the words, including words that follow a hesitation. " +
             "Capitalize sentence starts, names, acronyms, and I. Continue a mid-sentence fragment in lowercase. " +
             "Use digits for explicit quantities and HH:mm for unambiguous clock times. Never infer AM or PM. " +
@@ -94,21 +87,21 @@ object OpenAi {
         (SPEECH_KEYWORDS + vocabulary.take(MAX_VOCABULARY) + pairs.take(MAX_VOCABULARY).flatMap { listOf(it.first, it.second) })
             .distinct()
 
-    /** Session settings levels: 0 = everything; each rejected setting drops a level; never below languages. */
-    const val LAST_SESSION_LEVEL = 3
 
     val http: OkHttpClient by lazy {
         OkHttpClient.Builder()
             .connectTimeout(10, TimeUnit.SECONDS)
             .readTimeout(30, TimeUnit.SECONDS)
             .writeTimeout(30, TimeUnit.SECONDS)
-            .pingInterval(20, TimeUnit.SECONDS)
             .build()
     }
 
-    /** For the command AI: give up after 20 s instead of hanging. */
+    /** Keep short text features responsive. */
     private val aiHttp: OkHttpClient by lazy { http.newBuilder().callTimeout(20, TimeUnit.SECONDS).build() }
-    private val transcriptionHttp: OkHttpClient by lazy { http.newBuilder().callTimeout(30, TimeUnit.SECONDS).build() }
+    private val recordingHttp: OkHttpClient by lazy {
+        http.newBuilder().callTimeout(90, TimeUnit.SECONDS).readTimeout(90, TimeUnit.SECONDS)
+            .writeTimeout(60, TimeUnit.SECONDS).build()
+    }
 
     /** Available IDs from this account. Choosing an ID never silently changes another feature. */
     fun models(key: String): List<String> {
@@ -160,59 +153,18 @@ object OpenAi {
         "Couldn't reach OpenAI. Check your internet connection."
     }
 
-    // ------------------------------------------------------------ live session
+    // ------------------------------------------------------------- recorded dictation
 
-    /** The Realtime transcription session setup. [full] = with languages, low delay and a prompt. */
-    fun liveSessionJson(languages: List<String>, full: Boolean, vocabulary: List<String> = emptyList()): String =
-        liveSessionJson(languages, if (full) 0 else LAST_SESSION_LEVEL, vocabulary)
-
-    /**
-     * The live session settings. [level] 0 sends everything; if OpenAI rejects one, the next level
-     * leaves out the least important (keywords, then the prompt), keeping "Hebrew and English only"
-     * as long as possible. [LAST_SESSION_LEVEL] = just the model.
-     */
-    fun liveSessionJson(
-        languages: List<String>, level: Int, vocabulary: List<String> = emptyList(), pairs: List<Pair<String, String>> = emptyList(),
-        model: String = LIVE_MODEL,
-        delay: String = "low",
-    ): String {
-        val transcription = JSONObject().put("model", model)
-        if (level <= 2) transcription.put("languages", JSONArray(languages))
-        if (level <= 1) transcription.put("prompt", speechPrompt(vocabulary, pairs, languages))
-        if (level == 0) {
-            transcription.put("delay", delay)
-            transcription.put("keywords", JSONArray(speechKeywords(vocabulary, pairs).filterNot { Scripts.hasDisallowed(it, languages) }))
-        }
-        val input = JSONObject()
-            .put("format", JSONObject().put("type", "audio/pcm").put("rate", SAMPLE_RATE))
-            .put("transcription", transcription)
-            .put("turn_detection", JSONObject.NULL)
-        return JSONObject()
-            .put("type", "session.update")
-            .put("session", JSONObject().put("type", "transcription").put("audio", JSONObject().put("input", input)))
-            .toString()
-    }
-
-    // ------------------------------------------------------- phrase-by-phrase
-
-    /** Transcribes one recorded phrase (WAV). Network call: run off the main thread. */
     fun transcribeFile(
         key: String, wav: ByteArray, languages: List<String>, context: String, vocabulary: List<String> = emptyList(),
-        pairs: List<Pair<String, String>> = emptyList(),
-        /** "he" / "en": the speaker is speaking only this language (asking again after a wrong-language answer). */
-        onlyLanguage: String? = null,
+        pairs: List<Pair<String, String>> = emptyList(), onCall: (Call) -> Unit = {},
     ): String {
         val model = FILE_MODEL
-        val only = when (onlyLanguage) {
-            "he" -> "The speaker is speaking Hebrew. Write Hebrew. "
-            "en" -> "The speaker is speaking English. Write English. "
-            else -> ""
-        }
         val body = MultipartBody.Builder().setType(MultipartBody.FORM)
             .addFormDataPart("file", "speech.wav", wav.toRequestBody("audio/wav".toMediaType()))
             .addFormDataPart("model", model)
             .addFormDataPart("response_format", "json")
-            .addFormDataPart("prompt", (only + speechPrompt(vocabulary, pairs, languages) + " " + context.takeLast(200)).trim())
+            .addFormDataPart("prompt", (speechPrompt(vocabulary, pairs, languages) + " " + context.takeLast(200)).trim())
         languages.forEach { body.addFormDataPart("languages[]", it) }
         speechKeywords(vocabulary, pairs).filterNot { Scripts.hasDisallowed(it, languages) }
             .forEach { body.addFormDataPart("keywords[]", it) }
@@ -220,95 +172,112 @@ object OpenAi {
             .header("Authorization", "Bearer $key")
             .post(body.build())
             .build()
-        val t0 = SystemClock.elapsedRealtime()
-        transcriptionHttp.newCall(req).execute().use { r ->
-            val text = r.body?.string()
-            val ms = SystemClock.elapsedRealtime() - t0
-            if (!r.isSuccessful) {
-                val msg = errorMessage(r.code, text)
-                Log.w(TAG, "transcribe -> HTTP ${r.code} in ${ms}ms: ${msg.take(200)}")
-                throw ApiError(r.code, msg)
+        val call = recordingHttp.newCall(req)
+        onCall(call)
+        val started = SystemClock.elapsedRealtime()
+        call.execute().use { response ->
+            val text = response.body?.string()
+            val ms = SystemClock.elapsedRealtime() - started
+            if (!response.isSuccessful) {
+                Log.w(TAG, "transcribe -> HTTP ${response.code} in ${ms}ms")
+                throw ApiError(response.code, errorMessage(response.code, text))
             }
             Log.i(TAG, "transcribe -> OK in ${ms}ms")
             val result = JSONObject(text ?: "{}")
-            val seconds = (wav.size - 44).coerceAtLeast(0) / (SAMPLE_RATE * 2.0)
+            val seconds = (wav.size - Wav.HEADER_BYTES).coerceAtLeast(0) / (SAMPLE_RATE * 2.0)
             UsageStore.record(AiFeature.FILE, model, TokenUsage.parse(result.optJSONObject("usage"), seconds))
-            return result.optString("text").trim()
+            return result.getString("text").trim()
         }
     }
 
-    // ------------------------------------------------------------- commands
+    private val REVIEW_INSTRUCTIONS = """
+        You edit a keyboard draft after a complete voice recording. The input contains text before the cursor,
+        selected text, text after the cursor, and the complete transcript. Return the entire revised field in
+        draft. Ordinary dictation goes at the selection or cursor. Fit its spacing, capitalization and punctuation
+        to the surrounding text, especially when it belongs in the middle of a sentence. Preserve unrelated
+        wording, line breaks, punctuation, and language on both sides of the cursor.
 
-    private val COMMAND_INSTRUCTIONS = """
-        You are the editing brain of a voice keyboard. The user is dictating into a text field on a phone,
-        in English or Hebrew. You get JSON with: text_before_cursor (what is already typed), last_inserted
-        (what voice typing added for the previous phrase), spoken (the new phrase, as heard), and
-        keyboard_language. Decide what the new phrase means and return an edit: "remove" is text to delete
-        from the very end of text_before_cursor (copy it exactly, or "" for nothing), and "insert" is the
-        text to type after that.
+        Apply editing and formatting instructions directed at the keyboard, in the order spoken. Commands
+        can refer to existing text or earlier dictation, and can be in English or Hebrew regardless of the
+        language of the draft. Omit the command words from the result. If a command removes a terminal mark
+        from newly dictated words, omit that ending punctuation even if transcription used a different mark.
+        Keep reported instructions as dictation. Restore quotation marks when a speaker clearly quotes exact
+        words and the transcription left the marks out. Skip incomplete, ambiguous or
+        missing-target edits. Keep any ordinary dictation from the same recording. Only revise draft text.
+        Use plain digits for spoken quantities and decimals, without thousands separators, and keep idioms.
+        When asked to write a number in digits, convert the number in the draft. Preserve times already in
+        digits and use HH:mm for unambiguous spoken clock times. Use an actual
+        line break for a spoken new line. Preserve the speaker's wording whenever they have not asked for a change.
 
-        - Normal dictation: remove "", insert the spoken words exactly as said. Do not rephrase, translate,
-          answer questions or add anything.
-        - Spoken punctuation and layout become symbols: "question mark" -> "?", "comma" -> ",",
-          "period"/"full stop" -> ".", "exclamation mark" -> "!", "colon" -> ":", "new line" -> a line
-          break, "new paragraph" -> two line breaks. Hebrew too: "סימן שאלה", "פסיק", "נקודה", "סימן קריאה",
-          "שורה חדשה". Example: spoken "hi question mark" -> insert "hi?". Keep the words when the person
-          clearly means them as words (for example "what is a question mark").
-        - Commands that edit what is already typed are carried out, never typed:
-          "delete that", "scratch that", "undo that", "מחק את זה", "תמחק", "בטל" -> remove last_inserted.
-          "delete that word", "delete the last word", "תמחק את המילה האחרונה" -> remove the last word.
-          "delete the last sentence" -> remove the last sentence. "replace X with Y" / "change X to Y" ->
-          remove everything from X to the end and insert the corrected text. "capitalize that" etc. work
-          the same way. The user doesn't have to be precise: work out what they most likely mean.
-        - A phrase can mix both, like "delete that and write see you soon" -> remove last_inserted,
-          insert "see you soon".
-        - "remove" must be an exact copy of the end of text_before_cursor. Never remove more than needed.
-        - If unsure whether something is a command, treat it as dictation.
+        Existing draft: I checked the order. Delivery is on Monday.
+        Transcript: Remove the last sentence.
+        Revised draft: I checked the order.
+
+        Existing draft: The deposit was 200 pounds.
+        Transcript: Change pounds to shekels.
+        Revised draft: The deposit was 200 shekels.
+
+        Existing draft: היא מגיעה היום?
+        Transcript: Remove the question mark.
+        Revised draft: היא מגיעה היום
+
+        Existing draft is empty.
+        Transcript: It costs eight hundred and twenty dollars. Change dollars to euros.
+        Revised draft: It costs 820 euros.
+
+        Existing draft: The tuition is five thousand shekels a month.
+        Transcript: Write five thousand in numbers, not in words.
+        Revised draft: The tuition is 5000 shekels a month.
+
+        Existing draft: He left a note.
+        Transcript: The note said, delete the last sentence.
+        Revised draft: He left a note. The note said, "Delete the last sentence."
+
+        Existing draft: ניפגש ביום רביעי.
+        Transcript: Replace Wednesday with
+        Revised draft: ניפגש ביום רביעי.
+
+        Before cursor: "Please bring "
+        Selected: milk
+        After cursor: " for tomorrow."
+        Transcript: bread
+        Revised draft: Please bring bread for tomorrow.
+
+        Before cursor: We need to buy
+        After cursor: " for dinner."
+        Transcript: Fresh bread.
+        Revised draft: We need to buy fresh bread for dinner.
     """.trimIndent()
 
-    private val EDIT_SCHEMA: JSONObject
-        get() = JSONObject()
-            .put("type", "object")
-            .put(
-                "properties", JSONObject()
-                    .put("remove", JSONObject().put("type", "string")
-                        .put("description", "Exact text to delete from the end of text_before_cursor, or empty."))
-                    .put("insert", JSONObject().put("type", "string")
-                        .put("description", "Text to type at the cursor after removing."))
-            )
-            .put("required", JSONArray().put("remove").put("insert"))
+    fun reviewRequestJson(model: String, draft: VoiceDraft, transcript: String, effort: String?): String {
+        val input = JSONObject()
+            .put("before_cursor", draft.before)
+            .put("selected_text", draft.selected)
+            .put("after_cursor", draft.after)
+            .put("transcript", transcript)
+        val schema = JSONObject().put("type", "object")
+            .put("properties", JSONObject().put("draft", JSONObject().put("type", "string")))
+            .put("required", JSONArray().put("draft"))
             .put("additionalProperties", false)
-
-    /** The /v1/responses request for one spoken phrase. */
-    fun commandRequestJson(
-        model: String, before: String, lastInserted: String, spoken: String, language: String, effort: String?,
-    ): String {
-        val user = JSONObject()
-            .put("text_before_cursor", before)
-            .put("last_inserted", lastInserted)
-            .put("spoken", spoken)
-            .put("keyboard_language", if (language == "he") "Hebrew" else "English")
-        val body = JSONObject()
+        return JSONObject()
             .put("model", model)
-            .put(
-                "input", JSONArray()
-                    .put(JSONObject().put("role", "system").put("content", COMMAND_INSTRUCTIONS))
-                    .put(JSONObject().put("role", "user").put("content", user.toString()))
-            )
-            .put(
-                "text", JSONObject().put(
-                    "format", JSONObject()
-                        .put("type", "json_schema")
-                        .put("name", "keyboard_edit")
-                        .put("strict", true)
-                        .put("schema", EDIT_SCHEMA)
-                )
-            )
-            .put("max_output_tokens", 600)
+            .put("input", JSONArray()
+                .put(JSONObject().put("role", "system").put("content", REVIEW_INSTRUCTIONS))
+                .put(JSONObject().put("role", "user").put("content", input.toString())))
+            .put("text", JSONObject().put("format", JSONObject()
+                .put("type", "json_schema").put("name", "dictation_review").put("strict", true).put("schema", schema)))
+            .put("max_output_tokens", 32_768)
             .put("store", false)
-        if (effort != null) body.put("reasoning", JSONObject().put("effort", effort))
-        return body.toString()
+            .apply { if (effort != null) put("reasoning", JSONObject().put("effort", effort)) }
+            .toString()
     }
+
+    fun reviewDraft(key: String, draft: VoiceDraft, transcript: String, model: AiModel, onCall: (Call) -> Unit): String {
+        val request = reviewRequestJson(model.model, draft, transcript, model.reasoning)
+        val answer = textFeature(AiFeature.REVIEW, key, model, request, recordingHttp, onCall)
+        return JSONObject(answer).opt("draft") as? String ?: throw ApiError(0, "Invalid revised draft")
+    }
+
 
     /** The model's text from a /v1/responses reply. */
     fun outputText(response: JSONObject): String? {
@@ -324,22 +293,6 @@ object OpenAi {
             }
         }
         return null
-    }
-
-    fun parseEdit(text: String): VoiceEdit {
-        val o = JSONObject(text)
-        return VoiceEdit(o.optString("remove"), o.optString("insert"))
-    }
-
-    /**
-     * Asks the AI what a spoken phrase means. Network call: run off the main thread.
-     * Uses the selected model and reasoning level without silently changing the selection.
-     */
-    fun command(key: String, before: String, lastInserted: String, spoken: String, language: String): VoiceEdit {
-        val choice = Prefs.current.aiModels[AiFeature.COMMAND]
-        val out = textFeature(AiFeature.COMMAND, key, choice,
-            commandRequestJson(choice.model, before, lastInserted, spoken, language, choice.reasoning))
-        return parseEdit(out)
     }
 
     // ------------------------------------------------------- emoji sprinkle ✨
@@ -446,7 +399,7 @@ object OpenAi {
             return answer
         } catch (e: Exception) {
             if (e is ApiError) AiStatus.report(feature, "${choice.model}: ${friendly(e)}")
-            else AiStatus.report(feature, "${choice.model}: request interrupted or timed out; local predictions stay available")
+            else AiStatus.report(feature, "${choice.model}: request interrupted or timed out")
             throw e
         }
     }
@@ -471,7 +424,7 @@ object OpenAi {
             if (!r.isSuccessful) {
                 possiblyBilled = false
                 val msg = errorMessage(r.code, text)
-                Log.w(TAG, "ai $model effort=$effort -> HTTP ${r.code} in ${ms}ms: ${msg.take(200)}")
+                Log.w(TAG, "ai $model effort=$effort -> HTTP ${r.code} in ${ms}ms")
                 throw ApiError(r.code, msg)
             }
             val root = JSONObject(text ?: "{}")
@@ -479,6 +432,9 @@ object OpenAi {
                 root.optString("service_tier", "default"))
             recorded = true
             Log.i(TAG, "ai $model effort=$effort -> OK in ${ms}ms, status=${root.optString("status")}")
+            if (feature == AiFeature.REVIEW && root.optString("status") != "completed") {
+                throw ApiError(0, "The dictation review ended early.")
+            }
             return outputText(root) ?: throw ApiError(0, "empty answer")
         } } finally {
             if (possiblyBilled && !recorded) UsageStore.record(feature, model, TokenUsage(reported = false))

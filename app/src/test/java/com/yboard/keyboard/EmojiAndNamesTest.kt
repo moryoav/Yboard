@@ -4,7 +4,6 @@ import com.yboard.keyboard.settings.YboardSettings
 import com.yboard.keyboard.text.EmojiText
 import com.yboard.keyboard.text.MyWords
 import com.yboard.keyboard.text.NameSpelling
-import com.yboard.keyboard.voice.LocalCommands
 import com.yboard.keyboard.voice.OpenAi
 import com.yboard.keyboard.voice.Scripts
 import org.json.JSONObject
@@ -51,14 +50,6 @@ class EmojiAndNamesTest {
     fun voiceAsksForHebrewAndEnglishOnly() {
         assertEquals(listOf("he", "en"), YboardSettings(voiceLanguages = "auto").voiceLanguageList)
         assertEquals(listOf("he", "en"), YboardSettings(voiceLanguages = "auto", hebrew = false).voiceLanguageList)
-        fun t(level: Int) = JSONObject(OpenAi.liveSessionJson(listOf("he", "en"), level))
-            .getJSONObject("session").getJSONObject("audio").getJSONObject("input").getJSONObject("transcription")
-        assertTrue(t(0).has("keywords") && t(0).has("languages"))
-        assertTrue(t(0).getString("prompt").contains("never in any other language"))
-        // When OpenAI rejects a setting, the less important ones go first; the languages stay longest.
-        assertFalse(t(1).has("keywords")); assertTrue(t(1).has("prompt")); assertTrue(t(1).has("languages"))
-        assertFalse(t(2).has("prompt")); assertTrue(t(2).has("languages"))
-        assertFalse(t(OpenAi.LAST_SESSION_LEVEL).has("languages"))
         val onlyHebrew = OpenAi.speechPrompt(listOf("Yoav"), pairs, languages = listOf("he"))
         assertTrue(onlyHebrew.startsWith("Verbatim phone dictation in Hebrew, never in any other language."))
         assertTrue(onlyHebrew.contains("יואב"))

@@ -104,7 +104,7 @@ internal class PredictionImeChecks(private val instrumentation: Instrumentation)
         val saved = Prefs.current
         try {
             onMain { Prefs.update { it.copy(language = "en", english = true, suggestions = true, autoCaps = false,
-                toolbar = true, toolbarShortcuts = ToolbarShortcuts(), autofillChips = true, sendHelperPrompt = false) } }
+                toolbar = true, toolbarShortcuts = ToolbarShortcuts(), autofillChips = true) } }
             val multiline = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
             launch("", multiline or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES)
             onMain {
@@ -135,7 +135,7 @@ internal class PredictionImeChecks(private val instrumentation: Instrumentation)
             await("typing suggestions for the draft") { text() == word && "completion" in slots() }
             onMain { repeat(word.length) { ime.onKey(KeyDef(KeyType.BACKSPACE)) } }
             await("toolbar after deleting the draft") { text().isEmpty() && !root().toolbar.showingSuggestions }
-            onMain { VoiceRegression.checkComposer(instrumentation.targetContext, ime.currentInputConnection) }
+            onMain { VoiceRegression.checkComposer(ime.currentInputConnection) }
 
             launch("", InputType.TYPE_CLASS_TEXT, EditorInfo.IME_ACTION_SEND)
             onMain {
@@ -345,7 +345,7 @@ internal class PredictionImeChecks(private val instrumentation: Instrumentation)
         }
         try {
             onMain { Prefs.update { it.copy(language = "en", english = true, hebrew = true,
-                suggestions = true, nextWords = false, autoCaps = false, learnWords = false, sendHelperPrompt = false) } }
+                suggestions = true, nextWords = false, autoCaps = false, learnWords = false) } }
             launch(prefix)
             report.put("modelReady", QwenModel.selectedState.ready)
             typeLetters(prefix, "coompleti")

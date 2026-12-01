@@ -1,80 +1,54 @@
 package com.yboard.keyboard
 
+import com.yboard.keyboard.settings.AiFeature
+import com.yboard.keyboard.settings.AiModel
+import com.yboard.keyboard.settings.AiModels
 import com.yboard.keyboard.settings.YboardSettings
-import com.yboard.keyboard.voice.*
-import org.json.JSONObject
+import com.yboard.keyboard.voice.VoiceDraft
 import org.junit.Assert.*
 import org.junit.Test
 
 class VoiceReliabilityTest {
-    @Test fun oldSettingsGainUsableDefaultsWithoutLosingCommandChoice() {
-        val settings = YboardSettings.fromJson("{\"voiceCommands\":false,\"voiceLanguages\":\"he\"}")
-        assertFalse(settings.voiceCommands)
+    @Test fun oldSettingsKeepLanguageAndStartUsingLunaHighForReview() {
+        val previous = """{"voiceLanguages":"he","voiceCommands":false,"aiModels":{"COMMAND":{"model":"gpt-6.1-terra","effort":"low"}}}"""
+        val settings = YboardSettings.fromJson(previous)
         assertEquals(listOf("he"), settings.voiceLanguageList)
-        assertEquals(TranscriptionQuality.BALANCED, settings.voiceQuality)
-        assertEquals(15, settings.voiceSilenceSeconds)
+        assertEquals(AiModel("gpt-transcribe"), settings.aiModels[AiFeature.FILE])
+        assertEquals(AiModel("gpt-6-luna", "high"), settings.aiModels[AiFeature.REVIEW])
+        assertEquals(AiModel("gpt-6.1-terra", "low"), settings.aiModels[AiFeature.COMMAND])
     }
 
-    @Test fun listeningPreferencesSurviveRestartIncludingNoAutoStop() {
-        val settings = YboardSettings(voiceQuality = TranscriptionQuality.ACCURATE, voicePauseMs = 1250, voiceSilenceSeconds = 0)
-        val loaded = YboardSettings.fromJson(settings.toJson())
-        assertEquals(settings, loaded)
-        assertEquals(0, loaded.voiceOptions.idleFrames)
-        assertEquals(62, loaded.voiceOptions.commandPauseFrames)
+    @Test fun customReviewChoiceSurvivesRestartWithoutChangingOtherModels() {
+        val config = AiModels()
+            .with(AiFeature.REVIEW, AiModel("gpt-6.2-sol", "low"))
+            .with(AiFeature.FILE, AiModel("gpt-transcribe"))
+        val settings = YboardSettings(voiceLanguages = "en", aiModels = config)
+        assertEquals(settings, YboardSettings.fromJson(settings.toJson()))
+        assertTrue("high" in AiModels.effortsFor("gpt-6-luna"))
+        assertFalse("none" in AiModels.effortsFor("gpt-6.2-sol"))
     }
 
-    @Test fun invalidPersistedTimingsAreBounded() {
-        val loaded = YboardSettings.fromJson("{\"voicePauseMs\":-50,\"voiceSilenceSeconds\":999,\"voiceQuality\":\"unknown\"}")
-        assertEquals(250, loaded.voicePauseMs)
-        assertEquals(60, loaded.voiceSilenceSeconds)
-        assertEquals(TranscriptionQuality.BALANCED, loaded.voiceQuality)
+    @Test fun reviewChangesOnlyTheNecessaryRange() {
+        val original = "Here is the price.\n5000 dollars. תודה"
+        val revised = "Here is the price.\n5000 euros. תודה"
+        val draft = VoiceDraft(original, 0, 0)
+        val change = draft.changeTo(revised)!!
+        assertEquals(revised, original.replaceRange(change.start, change.end, change.insert))
+        assertEquals("dollar", original.substring(change.start, change.end))
+        assertEquals("euro", change.insert)
+        assertNull(draft.changeTo(original))
     }
 
-    @Test fun qualityActuallyReachesRealtimeConfiguration() {
-        val expectedDelays = listOf("minimal", "low", "medium", "high", "xhigh")
-        assertEquals(expectedDelays, TranscriptionQuality.entries.map { it.delay })
-        for ((quality, expectedDelay) in TranscriptionQuality.entries.zip(expectedDelays)) {
-            val settings = YboardSettings.fromJson(YboardSettings(voiceQuality = quality).toJson())
-            val config = JSONObject(OpenAi.liveSessionJson(listOf("he", "en"), 0, model = "gpt-live-transcribe", delay = settings.voiceOptions.quality.delay))
-            val transcription = config.getJSONObject("session").getJSONObject("audio").getJSONObject("input").getJSONObject("transcription")
-            assertEquals(expectedDelay, transcription.getString("delay"))
-            assertEquals(2, transcription.getJSONArray("languages").length())
-        }
+    @Test fun reviewCanReplaceEmojiWithoutSplittingAUnicodeCharacter() {
+        val old = "🙏 תודה"
+        val draft = VoiceDraft(old, old.length, old.length)
+        assertEquals(VoiceDraft.Change(0, 2, "🙂"), draft.changeTo("🙂 תודה"))
+        val sameLead = "😀 תודה"
+        assertEquals(VoiceDraft.Change(0, 2, "😁"), VoiceDraft(sameLead, 0, 0).changeTo("😁 תודה"))
     }
 
-    @Test fun disablingCommandsShowsTheLiteralWordsIncludingSend() {
-        for (words in listOf("send", "delete everything", "new line", "hi question mark", "תמחק הכל")) {
-            assertEquals(words, LocalCommands.preview(words, smart = false))
-        }
-    }
-
-    @Test fun editorCanCoalesceOrDelayOurSelectionUpdates() {
-        val selection = VoiceSelection(0)
-        selection.expect(4)
-        selection.expect(0)
-        selection.expect(6)
-        assertFalse(selection.moved(4, 4))
-        assertFalse(selection.moved(6, 6))
-        assertFalse(selection.moved(6, 6))
-        assertTrue(selection.moved(2, 2))
-    }
-
-    @Test fun selectingTextStopsVoiceEvenAtAnExpectedEndpoint() {
-        val selection = VoiceSelection(5)
-        selection.expect(9)
-        assertTrue(selection.moved(5, 9))
-    }
-
-    @Test fun disabledSilenceTimeoutNeverFires() {
-        val vad = Vad(idleFrames = VoiceOptions(silenceSeconds = 0).idleFrames)
-        var stops = 0
-        val sink = object : Vad.Sink {
-            override fun audio(frame: ShortArray) {}
-            override fun phraseEnd() {}
-            override fun longSilence() { stops++ }
-            override fun level(level: Float) {}
-        }
-        repeat(4000) { vad.process(ShortArray(480), sink) }
-        assertEquals(0, stops)
+    @Test fun reviewCanClearTheDraftOrInsertIntoAnEmptyField() {
+        assertEquals(VoiceDraft.Change(0, 2, ""), VoiceDraft("hi", 2, 2).changeTo(""))
+        assertEquals(VoiceDraft.Change(0, 0, "Hello"), VoiceDraft("", 0, 0).changeTo("Hello"))
     }
 }

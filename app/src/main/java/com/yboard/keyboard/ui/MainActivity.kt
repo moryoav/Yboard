@@ -212,7 +212,7 @@ fun YboardSettingsApp(openRequest: MutableState<String?> = mutableStateOf(null))
             Screen.LEARNED_WORDS -> LearnedWordsScreen(settings.activeLanguage, onBack = ::back)
             Screen.SOUND -> SoundScreen(settings, onBack = ::back)
             Screen.LANGUAGES -> LanguagesScreen(settings, onBack = ::back)
-            Screen.VOICE -> VoiceScreen(settings, onBack = ::back)
+            Screen.VOICE -> VoiceScreen(settings, onModels = { open(Screen.AI_MODELS) }, onBack = ::back)
             Screen.AI_MODELS -> AiModelsScreen(settings, onBack = ::back)
             Screen.ABOUT -> AboutScreen(
                 onBack = ::back, updateCheckRequested = updateCheckRequested,

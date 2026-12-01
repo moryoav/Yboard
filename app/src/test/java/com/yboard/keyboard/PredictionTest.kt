@@ -1,7 +1,6 @@
 package com.yboard.keyboard
 
 import com.yboard.keyboard.text.NextWords
-import com.yboard.keyboard.voice.LocalCommands
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -48,13 +47,5 @@ class PredictionTest {
         assertNull(NextWords.lastWordOf("Hello. "))
         assertNull(NextWords.lastWordOf(""))
         assertEquals("שלום", NextWords.lastWordOf("היי שלום "))
-    }
-
-    @Test
-    fun sendByVoice() {
-        listOf("Send", "send it.", "Send the message", "please send it", "תשלח", "תשלח את זה", "שלח הודעה")
-            .forEach { assertEquals(it, LocalCommands.Kind.SEND, LocalCommands.match(it, "hi", null)?.kind) }
-        // Talking about sending isn't a command.
-        assertNull(LocalCommands.match("I will send it tomorrow", "hi", null))
     }
 }

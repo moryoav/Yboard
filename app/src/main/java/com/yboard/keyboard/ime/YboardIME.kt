@@ -159,15 +159,15 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
     private var emojiSearchBar: EmojiSearchBar? = null
     private var emojiQuery = ""
 
-    // AI voice typing (only while the mic is on).
+    // Voice recording and review for the current editor.
     private var voice: VoiceTyping? = null
     private val voiceHost = object : VoiceTyping.Host {
         override fun inputConnection() = currentInputConnection?.let { traceConnection(it, "voice") }
-        override fun onVoiceUi(status: String?, level: Float, listening: Boolean) {
+        override fun onVoiceUi(status: String?, level: Float, recording: Boolean) {
             root?.apply {
                 // Keep the display awake while the final transcript is being processed too.
                 keepScreenOn = status != null
-                toolbar.setVoice(status, level, listening)
+                toolbar.setVoice(status, level, recording)
             }
             if (status == null) {
                 voice = null
@@ -175,42 +175,9 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
             }
         }
         override fun showMessage(text: String) = Toast.makeText(this@YboardIME, text, Toast.LENGTH_LONG).show()
-        override fun onDictated(before: String, text: String) {
+        override fun onDictated(text: String) {
             learnAccepted(text, null)
         }
-        override fun sendMessage(lastTry: Boolean): VoiceTyping.SendResult {
-            val info = editorInfo
-            android.util.Log.i("YboardVoice", "send: typing in ${info?.packageName}, action ${info?.let { it.imeOptions and EditorInfo.IME_MASK_ACTION }}")
-            if (info != null) {
-                val action = info.imeOptions and EditorInfo.IME_MASK_ACTION
-                val enterIsSend = (info.imeOptions and EditorInfo.IME_FLAG_NO_ENTER_ACTION) == 0 &&
-                    action != EditorInfo.IME_ACTION_NONE && action != EditorInfo.IME_ACTION_UNSPECIFIED
-                if (enterIsSend) {
-                    traceEditorAction("voice", "enter") { sendKeyChar('\n') }  // the field's own send / go / search
-                    return VoiceTyping.SendResult.ACTION
-                }
-            }
-            // Chat apps with their own Send button (WhatsApp): "Tap Send for me" taps it.
-            val helper = com.yboard.keyboard.voice.SendButtonService.instance
-            if (helper != null) {
-                if (helper.tapSend()) return VoiceTyping.SendResult.TAPPED
-                if (!lastTry) return VoiceTyping.SendResult.NO_BUTTON
-            }
-            // Otherwise Enter, which sends when the app's "Enter is send" setting is on.
-            traceEditorAction("voice", "enter") { sendKeyChar('\n') }
-            return VoiceTyping.SendResult.ENTER
-        }
-        override fun sendHelperOn() = com.yboard.keyboard.voice.SendButtonService.instance != null
-        override fun tapSendButton(): VoiceTyping.SendResult =
-            if (com.yboard.keyboard.voice.SendButtonService.instance?.tapSend() == true) VoiceTyping.SendResult.TAPPED
-            else VoiceTyping.SendResult.NO_BUTTON
-        override fun isEnglishWord(word: String): Boolean? {
-            val d = dictionaries["en"] ?: return null
-            val n = Dictionary.normalize(word)
-            return d.contains(n) || UserWords.get(this@YboardIME, "en").isKnown(n)
-        }
-        override fun isDictionaryWord(word: String): Boolean? =
-            dictionaries[MyWords.languageOf(word)]?.contains(Dictionary.normalize(word))
     }
 
     private val settingsListener: (YboardSettings) -> Unit = { s -> onSettingsChanged(s) }
@@ -520,7 +487,6 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
         settings = s
         typingTrace()?.let(::traceConfiguration)
         if (!s.learnWords) wordLearning.clear()
-        voice?.namePairs = s.myWordPairs
         UserWords.setMyWords(s.myWords)
         root?.apply(s)
         s.enabledLanguages.forEach { ensureDictionary(it) }
@@ -2125,20 +2091,18 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
         root?.closePanel()
         clearStrip()
         clearAutofill()
-        settings.voiceLanguageList.forEach(::ensureDictionary)
-        ensureNamePairs()
-        android.util.Log.i("YboardVoice", "names: ${settings.myWordPairs.size} known in both languages")
-        voice = VoiceTyping(
+        val session = VoiceTyping(
             apiKey = key,
             languages = settings.voiceLanguageList,
-            keyboardLanguage = settings.activeLanguage,
-            smartCommands = settings.voiceCommands,
+            model = settings.aiModels[AiFeature.REVIEW],
             host = voiceHost,
             vocabulary = settings.myWords,
             namePairs = settings.myWordPairs,
-            options = settings.voiceOptions,
-            initialSelection = minOf(selStart, selEnd),
-        ).also { it.start() }
+            selectionStart = selStart,
+            selectionEnd = selEnd,
+        )
+        voice = session
+        session.start()
     }
 
     private fun addRecentEmoji(e: String) {

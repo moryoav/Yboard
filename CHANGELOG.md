@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.20.0
+
+- Transcribed the complete audio after tapping Stop and reviewed the draft with GPT-6 Luna High. Spoken edits, including replacements and punctuation changes, are applied in one update.
+- Added model and reasoning settings for dictation review.
+- Added a live recording waveform and an animated progress indicator for transcription and review.
+
 ## 1.19.4
 
 - Applied complete spoken draft edits, including word replacements, while the microphone stays on.

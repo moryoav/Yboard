@@ -63,23 +63,6 @@ class UsageCostTest {
         assertEquals(13, audio.audioInput)
     }
 
-    @Test fun liveSpeechCountsReportedDurationOnceAndIgnoresLateOrDuplicateEvents() {
-        val meter = LiveUsageMeter("gpt-live-transcribe")
-        meter.sent(48_000 * 3)
-        val event = JSONObject("""{"type":"duration","seconds":2}""")
-        meter.completed("item1:0", event)
-        meter.completed("item1:0", event)
-        val result = meter.finish()!!
-        assertEquals(2.0, result.seconds, 0.0)
-        assertFalse(result.estimatedSeconds)
-        meter.completed("late:0", event)
-        assertNull(meter.finish())
-        val fallback = LiveUsageMeter("gpt-live-transcribe")
-        fallback.sent(96_000)
-        assertEquals(2.0, fallback.finish()!!.seconds, 0.0)
-        assertNull(LiveUsageMeter("gpt-live-transcribe").finish())
-    }
-
     @Test fun dayWeekAndMonthUseLocalCalendarBoundariesIncludingDaylightSaving() {
         val now = Instant.parse("2026-11-17T10:30:00Z")
         val zone = ZoneId.of("Asia/Jerusalem")

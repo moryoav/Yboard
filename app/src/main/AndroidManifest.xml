@@ -74,18 +74,5 @@
                 android:resource="@xml/method" />
         </service>
 
-        <!-- "Tap Send for me" (optional): lets the voice command "send" tap a chat app's Send button. -->
-        <service
-            android:name=".voice.SendButtonService"
-            android:exported="true"
-            android:label="@string/send_helper_label"
-            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
-            <intent-filter>
-                <action android:name="android.accessibilityservice.AccessibilityService" />
-            </intent-filter>
-            <meta-data
-                android:name="android.accessibilityservice"
-                android:resource="@xml/send_button_service" />
-        </service>
     </application>
 </manifest>

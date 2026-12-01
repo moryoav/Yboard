@@ -34,7 +34,7 @@ fun AiModelsScreen(settings: YboardSettings, onBack: () -> Unit) {
         AiUsageSection()
         HintText("Choose cloud models for the other AI features below.")
         Section("Text suggestions & editing") {
-            AiFeature.entries.filter { it.text && it != AiFeature.PREDICTION }.forEach { feature ->
+            listOf(AiFeature.REVIEW, AiFeature.SPRINKLE, AiFeature.SPELLING).forEach { feature ->
                 val choice = settings.aiModels[feature]
                 NavRow(R.drawable.ic_tune, feature.title,
                     "${choice.model} · Reasoning: ${reasoningLabel(choice)}") { editing = feature }
@@ -42,10 +42,8 @@ fun AiModelsScreen(settings: YboardSettings, onBack: () -> Unit) {
             }
         }
         Section("Speech recognition") {
-            listOf(AiFeature.LIVE, AiFeature.FILE).forEach { feature ->
-                NavRow(R.drawable.ic_mic, feature.title,
-                    "${settings.aiModels[feature].model} · No reasoning control") { editing = feature }
-            }
+            val feature = AiFeature.FILE
+            NavRow(R.drawable.ic_mic, feature.title, settings.aiModels[feature].model) { editing = feature }
         }
         Section("Image generation") {
             val feature = AiFeature.STICKER
@@ -83,6 +81,9 @@ fun AiModelsScreen(settings: YboardSettings, onBack: () -> Unit) {
         val noReasoning = !feature.text || model.startsWith("gpt-4")
         val image = feature == AiFeature.STICKER
         val imagePlanning = image && model.startsWith("gpt-image-2.6")
+        val efforts = if (imagePlanning) listOf("low", "medium", "high", "default") else AiModels.effortsFor(model)
+        val selectedEffort = if (noReasoning && !imagePlanning) "none"
+            else effort.takeIf { it in efforts } ?: feature.defaultEffort.takeIf { it in efforts } ?: "low"
         AlertDialog(
             onDismissRequest = { editing = null },
             title = { Text(feature.title) },
@@ -91,8 +92,12 @@ fun AiModelsScreen(settings: YboardSettings, onBack: () -> Unit) {
                     OutlinedTextField(model, { model = it.trim() }, label = { Text("Model ID or search") },
                         singleLine = true, modifier = Modifier.fillMaxWidth(),
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii, autoCorrect = false))
-                    val suggested = if (image) listOf("gpt-image-2.6-flare", "gpt-image-2.6-sunburst", "gpt-image-2.5-flare", "gpt-image-2.5-sunburst") else emptyList()
-                    val search = if (image && (model == choice.model || model in suggested)) "" else model
+                    val suggested = when {
+                        image -> listOf("gpt-image-2.6-flare", "gpt-image-2.6-sunburst", "gpt-image-2.5-flare", "gpt-image-2.5-sunburst")
+                        feature == AiFeature.REVIEW -> listOf("gpt-6-luna", "gpt-6.2-sol")
+                        else -> emptyList()
+                    }
+                    val search = if (suggested.isNotEmpty() && (model == choice.model || model in suggested)) "" else model
                     val matches = (listOf(feature.defaultModel, choice.model) + suggested + available.filter { !image || it.startsWith("gpt-image") })
                         .distinct().filter { it.contains(search, true) }
                     if (matches.isNotEmpty()) LazyColumn(Modifier.heightIn(max = 160.dp)) {
@@ -105,10 +110,9 @@ fun AiModelsScreen(settings: YboardSettings, onBack: () -> Unit) {
                     Text(if (image) "Image planning" else "Reasoning", style = MaterialTheme.typography.labelLarge)
                     if (noReasoning && !imagePlanning) Text(if (image) "Uses the image model's default planning" else if (feature.text) "None (this model has no reasoning step)" else "Not supported for transcription")
                     else Box {
-                        val shownEffort = if (imagePlanning && effort !in listOf("low", "medium", "high", "default")) "low" else effort
-                        OutlinedButton(onClick = { effortMenu = true }) { Text(shownEffort.replaceFirstChar { it.uppercase() }) }
+                        OutlinedButton(onClick = { effortMenu = true }) { Text(selectedEffort.replaceFirstChar { it.uppercase() }) }
                         DropdownMenu(effortMenu, { effortMenu = false }) {
-                            (if (imagePlanning) listOf("low", "medium", "high", "default") else AiModels.effortsFor(model)).forEach { value ->
+                            efforts.forEach { value ->
                                 DropdownMenuItem(text = { Text(if (value == "default") "Model default" else value.replaceFirstChar { it.uppercase() }) },
                                     onClick = { effort = value; effortMenu = false })
                             }
@@ -121,8 +125,6 @@ fun AiModelsScreen(settings: YboardSettings, onBack: () -> Unit) {
             },
             confirmButton = {
                 TextButton(onClick = {
-                    val selectedEffort = if (imagePlanning) effort.takeIf { it in listOf("low", "medium", "high", "default") } ?: "low"
-                        else if (noReasoning) "none" else effort
                     Prefs.update { it.copy(aiModels = it.aiModels.with(feature, AiModel(model, selectedEffort))) }
                     editing = null
                 }, enabled = model.isNotBlank() && model.none { it.isWhitespace() }) { Text("Save") }

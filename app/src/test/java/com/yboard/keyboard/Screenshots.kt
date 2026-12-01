@@ -100,7 +100,7 @@ class AppScreensLight {
         paparazzi.snapshot(row)
     }
 
-    @Test fun setupSendStep() = paparazzi.snapshot {
+    @Test fun keyboardSetup() = paparazzi.snapshot {
         Wrap {
             com.yboard.keyboard.ui.SetupCardForTests()
         }
@@ -149,7 +149,7 @@ class AppScreensLight {
     }
 
     @Test fun voiceScreen() = paparazzi.snapshot {
-        Wrap { com.yboard.keyboard.ui.VoiceScreen(YboardSettings(), onBack = {}) }
+        Wrap { com.yboard.keyboard.ui.VoiceScreen(YboardSettings(), onModels = {}, onBack = {}) }
     }
 }
 
@@ -247,9 +247,17 @@ class KeyboardShots {
     @Test fun emerald() = paparazzi.snapshot(board(YboardSettings(theme = ThemePresets.emerald)))
     @Test fun cherry() = paparazzi.snapshot(board(YboardSettings(theme = ThemePresets.cherry)))
     @Test fun gold() = paparazzi.snapshot(board(YboardSettings(theme = ThemePresets.gold)))
-    @Test fun voiceListening() {
+    @Test fun voiceRecording() {
         val frame = board(YboardSettings(theme = ThemePresets.dark)) as FrameLayout
-        (frame.getChildAt(0) as KeyboardRootView).toolbar.setVoice("Listening…", 0.7f, true)
+        val toolbar = (frame.getChildAt(0) as KeyboardRootView).toolbar
+        val levels = listOf(0f, 0.12f, 0.26f, 0.15f, 0.5f, 0.72f, 1f, 0.6f, 0.25f, 0.22f, 0.08f,
+            0.54f, 0.81f, 0.66f, 0.39f, 0.15f, 0.33f, 0.62f, 0.42f, 0.18f, 0.06f)
+        levels.forEach { toolbar.setVoice("Recording", it, true) }
+        paparazzi.snapshot(frame)
+    }
+    @Test fun voiceProcessing() {
+        val frame = board(YboardSettings(theme = ThemePresets.dark)) as FrameLayout
+        (frame.getChildAt(0) as KeyboardRootView).toolbar.setVoice("Reviewing…", 0f, false)
         paparazzi.snapshot(frame)
     }
     @Test fun hebrewLight() = paparazzi.snapshot(board(YboardSettings(theme = ThemePresets.light, language = "he"), enter = EnterType.NEXT))

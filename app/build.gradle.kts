@@ -82,7 +82,7 @@ dependencies {
     implementation("androidx.compose.ui:ui-graphics")
     implementation("androidx.compose.foundation:foundation")
     implementation("androidx.compose.material3:material3")
-    // WebSocket + HTTP for AI voice typing (OpenAI).
+    // HTTP for OpenAI requests.
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     // Styles for the password / code chips from the autofill service.
     implementation("androidx.autofill:autofill:1.1.0")

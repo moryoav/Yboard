@@ -1,5 +1,6 @@
 package com.yboard.keyboard.keyboard
 
+import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Canvas
@@ -14,6 +15,7 @@ import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.MotionEvent
 import android.view.View
+import android.view.animation.LinearInterpolator
 import androidx.core.content.ContextCompat
 import com.yboard.keyboard.R
 import com.yboard.keyboard.settings.ToolbarShortcut
@@ -72,21 +74,63 @@ class ToolbarView(context: Context) : View(context) {
     private var primary = -1
     private var clipboardSuggestion: String? = null
 
-    // AI voice typing: status text, mic loudness (0..1), and whether it's listening.
     private var voiceStatus: String? = null
-    private var voiceLevel = 0f
-    private var voiceListening = false
+    private var voiceRecording = false
+    private val waveform = FloatArray(21)
+    private var waveformHead = 0
+    private var processingProgress = 0f
+    private val processingAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
+        duration = 1333L
+        repeatCount = ValueAnimator.INFINITE
+        interpolator = LinearInterpolator()
+        addUpdateListener {
+            processingProgress = it.animatedFraction
+            invalidate()
+        }
+    }
 
     /** [status] null = voice typing is off. */
-    fun setVoice(status: String?, level: Float, listening: Boolean) {
-        if (status == voiceStatus && level == voiceLevel && listening == voiceListening) return
+    fun setVoice(status: String?, level: Float, recording: Boolean) {
+        val changed = status != voiceStatus || recording != voiceRecording
+        if (recording && !voiceRecording) {
+            waveform.fill(0f)
+            waveformHead = 0
+        }
         voiceStatus = status
-        voiceLevel = level
-        voiceListening = listening
+        voiceRecording = recording
+        if (recording) {
+            waveform[waveformHead] = level.coerceIn(0f, 1f)
+            waveformHead = (waveformHead + 1) % waveform.size
+        }
+        if (changed) {
+            cancelSuggestionPress()
+            pressed = null
+            contentDescription = status ?: "Keyboard tools"
+            updateProcessingAnimation()
+        }
         invalidate()
     }
 
     val voiceOn: Boolean get() = voiceStatus != null
+
+    private fun updateProcessingAnimation() {
+        val animate = isAttachedToWindow && voiceOn && !voiceRecording && ValueAnimator.areAnimatorsEnabled()
+        if (animate && !processingAnimator.isStarted) processingAnimator.start()
+        if (!animate) {
+            processingAnimator.cancel()
+            processingProgress = 0f
+        }
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        updateProcessingAnimation()
+    }
+
+    override fun onDetachedFromWindow() {
+        processingAnimator.cancel()
+        super.onDetachedFromWindow()
+    }
 
     private var shortcuts = settings.toolbarShortcuts.visible
     private fun iconSize(res: Int) = dp(if (res == R.drawable.ic_clipboard || res == R.drawable.ic_palette) 22f else 24f)
@@ -241,6 +285,11 @@ class ToolbarView(context: Context) : View(context) {
     override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
         super.onInitializeAccessibilityNodeInfo(info)
         info.className = javaClass.name
+        if (listener != null && showsVoiceAction()) {
+            info.addAction(AccessibilityNodeInfo.AccessibilityAction(
+                R.id.action_voice_input, if (voiceRecording) "Stop recording" else "Start voice recording",
+            ))
+        }
         if (listener != null && showsSticker()) {
             info.addAction(AccessibilityNodeInfo.AccessibilityAction(R.id.action_create_sticker, "Create sticker from message"))
         }
@@ -250,6 +299,12 @@ class ToolbarView(context: Context) : View(context) {
     }
 
     override fun performAccessibilityAction(action: Int, arguments: Bundle?): Boolean {
+        if (action == R.id.action_voice_input && showsVoiceAction()) {
+            listener?.let {
+                it.onToolbar(MIC)
+                return true
+            }
+        }
         if (action == R.id.action_paste_clipboard && showingClipboard) {
             listener?.let {
                 it.onClipboardSuggestion()
@@ -270,6 +325,11 @@ class ToolbarView(context: Context) : View(context) {
         return slots.any { it.shortcut == STICKER }
     }
 
+    private fun showsVoiceAction(): Boolean {
+        updateSlots()
+        return (!voiceOn || voiceRecording) && slots.any { it.shortcut == MIC }
+    }
+
     private fun drawVoiceStatus(canvas: Canvas, status: String, slot: Slot, cy: Float) {
         val cx = width / 2f
         // Keep equal room on both sides of the toolbar center, inside the button slots.
@@ -277,11 +337,25 @@ class ToolbarView(context: Context) : View(context) {
         if (available <= 0f) return
         val t = settings.theme
         text.typeface = Fonts.medium(context)
-        text.textSize = dp(15f)
+        text.textSize = dp(if (voiceRecording) 12f else 15f)
         text.color = ThemeRender.withAlpha(t.textColor, 0.85f)
         val label = TextUtils.ellipsize(status, text, available, TextUtils.TruncateAt.END)
         val fm = text.fontMetrics
-        canvas.drawText(label, 0, label.length, cx, cy - (fm.ascent + fm.descent) / 2f, text)
+        val labelY = if (voiceRecording) cy - dp(9f) else cy
+        canvas.drawText(label, 0, label.length, cx, labelY - (fm.ascent + fm.descent) / 2f, text)
+        if (!voiceRecording) return
+
+        val step = min(dp(5f), available / waveform.size)
+        val barWidth = min(dp(2.5f), step / 2f)
+        val waveY = cy + dp(9f)
+        for (i in waveform.indices) {
+            val level = waveform[(waveformHead + i) % waveform.size]
+            val halfHeight = dp(1.25f + 7.75f * level)
+            val x = cx + (i - waveform.lastIndex / 2f) * step
+            paint.color = ThemeRender.withAlpha(t.accentColor, 0.34f + 0.66f * i / waveform.lastIndex)
+            canvas.drawRoundRect(x - barWidth / 2f, waveY - halfHeight, x + barWidth / 2f,
+                waveY + halfHeight, barWidth / 2f, barWidth / 2f, paint)
+        }
     }
 
     private fun clipboardSlot(slot: Slot): Slot {
@@ -314,18 +388,32 @@ class ToolbarView(context: Context) : View(context) {
         canvas.drawText(label, cx + (iconSize + gap) / 2f, cy - (fm.ascent + fm.descent) / 2f, text)
     }
 
-    /** The mic while listening: accent colored, with a ring that grows when you talk. */
+    /** Stop while recording, then show progress in the same button slot. */
     private fun drawVoiceMic(canvas: Canvas, slot: Slot, cy: Float) {
         val t = settings.theme
         val cx = slot.iconCenter
         val radius = min(micR, slot.width / 2f)
-        if (voiceListening) {
-            paint.color = ThemeRender.withAlpha(t.accentColor, 0.28f)
-            canvas.drawCircle(cx, cy, min(radius * (1.04f + 0.2f * voiceLevel), height / 2f), paint)
+        if (voiceRecording) {
+            paint.color = if (pressed == MIC) ThemeRender.withAlpha(t.accentColor, 0.76f) else t.accentColor
+            canvas.drawCircle(cx, cy, radius, paint)
+            paint.color = t.accentTextColor
+            val half = min(dp(7f), radius / 2f)
+            canvas.drawRoundRect(cx - half, cy - half, cx + half, cy + half, dp(2f), dp(2f), paint)
+            return
         }
-        paint.color = if (voiceListening) t.accentColor else ThemeRender.withAlpha(t.accentColor, 0.55f)
+        paint.color = ThemeRender.withAlpha(t.accentColor, 0.13f)
         canvas.drawCircle(cx, cy, radius, paint)
-        drawIcon(canvas, MIC.icon, cx, cy, min(dp(24f), slot.width), t.accentTextColor)
+        val ring = radius * 0.63f
+        paint.style = Paint.Style.STROKE
+        paint.strokeWidth = dp(2.6f)
+        paint.strokeCap = Paint.Cap.ROUND
+        paint.color = ThemeRender.withAlpha(t.accentColor, 0.28f)
+        canvas.drawCircle(cx, cy, ring, paint)
+        paint.color = t.accentColor
+        val sweep = 112f + 42f * kotlin.math.sin(processingProgress * (2f * Math.PI.toFloat()))
+        canvas.drawArc(cx - ring, cy - ring, cx + ring, cy + ring, processingProgress * 360f - 90f,
+            sweep, false, paint)
+        paint.style = Paint.Style.FILL
     }
 
     private fun drawToolIcon(canvas: Canvas, slot: Slot, shortcut: ToolbarShortcut, cy: Float) {
@@ -416,7 +504,7 @@ class ToolbarView(context: Context) : View(context) {
     private fun actionAt(x: Float): ToolbarShortcut? {
         updateSlots()
         val slot = slots.firstOrNull { x >= it.left && x < it.right } ?: return null
-        return slot.shortcut ?: MIC.takeIf { voiceOn }  // Tap the voice status to stop.
+        return slot.shortcut?.takeUnless { it == MIC && voiceOn && !voiceRecording }
     }
 
     private fun hasSlot(i: Int) = if (showingClipboard) i == 0 else suggestions.getOrNull(i)?.isNotEmpty() == true

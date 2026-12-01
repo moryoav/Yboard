@@ -48,9 +48,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.yboard.keyboard.R
-import com.yboard.keyboard.settings.Prefs
 import com.yboard.keyboard.settings.YboardSettings
-import androidx.compose.material3.TextButton
 
 private fun isYboardEnabled(ctx: Context): Boolean = try {
     val imm = ctx.getSystemService(InputMethodManager::class.java)
@@ -87,9 +85,6 @@ fun HomeScreen(
     var enabled by remember { mutableStateOf(isYboardEnabled(context)) }
     var selected by remember { mutableStateOf(isYboardSelected(context)) }
     var others by remember { mutableStateOf(otherKeyboards(context)) }
-    val preview = androidx.compose.ui.platform.LocalInspectionMode.current
-    var sendHelperOn by remember { mutableStateOf(preview || com.yboard.keyboard.voice.SendButtonService.isOn(context)) }
-
     // Re-check setup whenever the user comes back (from system settings or the picker).
     val view = LocalView.current
     DisposableEffect(view) {
@@ -98,7 +93,6 @@ fun HomeScreen(
                 enabled = isYboardEnabled(context)
                 selected = isYboardSelected(context)
                 others = otherKeyboards(context)
-                if (!preview) sendHelperOn = com.yboard.keyboard.voice.SendButtonService.isOn(context)
             }
         }
         view.viewTreeObserver.addOnWindowFocusChangeListener(listener)
@@ -138,28 +132,14 @@ fun HomeScreen(
             SettingsSearchResults(query, onPick = onSearchPick)
         } else {
 
-        val askSendHelper = !sendHelperOn && settings.sendHelperPrompt
-        if (!enabled || !selected || askSendHelper) {
+        if (!enabled || !selected) {
             SetupCard(
                 enabled = enabled,
                 selected = selected,
-                sendHelperOn = sendHelperOn,
-                showSendStep = settings.sendHelperPrompt || sendHelperOn,
                 onEnable = {
                     context.startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                 },
                 onSelect = { context.getSystemService(InputMethodManager::class.java)?.showInputMethodPicker() },
-                onSendHelper = {
-                    context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                },
-                onUnlock = {
-                    context.startActivity(
-                        Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
-                            .setData(android.net.Uri.parse("package:" + context.packageName))
-                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    )
-                },
-                onNotNow = { Prefs.update { it.copy(sendHelperPrompt = false) } },
             )
             Spacer(Modifier.height(16.dp))
         } else if (others.isNotEmpty() && !(android.os.Build.VERSION.SDK_INT >= 36 && settings.hideSystemBar)) {
@@ -212,23 +192,20 @@ fun HomeScreen(
 
 @Composable
 private fun SetupCard(
-    enabled: Boolean, selected: Boolean, sendHelperOn: Boolean, showSendStep: Boolean,
-    onEnable: () -> Unit, onSelect: () -> Unit, onSendHelper: () -> Unit, onUnlock: () -> Unit, onNotNow: () -> Unit,
+    enabled: Boolean, selected: Boolean, onEnable: () -> Unit, onSelect: () -> Unit,
 ) {
-    val basicsDone = enabled && selected
     Surface(
         shape = RoundedCornerShape(26.dp),
         color = MaterialTheme.colorScheme.primaryContainer,
     ) {
         Column(Modifier.fillMaxWidth().padding(20.dp)) {
             Text(
-                if (basicsDone) "One more step" else "Set up Yboard",
+                "Set up Yboard",
                 style = MaterialTheme.typography.titleLarge,
                 color = MaterialTheme.colorScheme.onPrimaryContainer,
             )
             Text(
-                if (basicsDone) "You're typing with Yboard. This last one is optional."
-                else "Two quick steps and you're typing.",
+                "Turn on Yboard and select it as your keyboard.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f),
             )
@@ -236,27 +213,6 @@ private fun SetupCard(
             SetupStep(1, "Turn on Yboard", "In your phone's keyboard settings", done = enabled, active = !enabled, button = "Turn on", onClick = onEnable)
             Spacer(Modifier.height(12.dp))
             SetupStep(2, "Switch to Yboard", "Make it your keyboard", done = selected, active = enabled && !selected, button = "Switch", onClick = onSelect)
-            if (showSendStep) {
-                Spacer(Modifier.height(12.dp))
-                SetupStep(
-                    3, "Send by voice (optional)", "Say \"send\" and Yboard taps WhatsApp's Send button",
-                    done = sendHelperOn, active = basicsDone && !sendHelperOn, button = "Turn on", onClick = onSendHelper,
-                )
-                if (basicsDone && !sendHelperOn) {
-                    Spacer(Modifier.height(10.dp))
-                    Text(
-                        "Tap Turn on, then \"Yboard: tap Send for me\". If Android says \"Restricted setting\", tap " +
-                            "Unlock it, then ⋮ (top right) → \"Allow restricted settings\", and tap Turn on again. " +
-                            "Android warns Yboard could see your screen; it only looks for the Send button when you say \"send\".",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f),
-                    )
-                    Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.End) {
-                        TextButton(onClick = onNotNow) { Text("Not now") }
-                        TextButton(onClick = onUnlock) { Text("Unlock it") }
-                    }
-                }
-            }
         }
     }
 }
@@ -339,9 +295,6 @@ private fun ReadyBanner() {
     }
 }
 
-/** The setup card with the first two steps done (for screenshots). */
+/** Keyboard setup after enabling Yboard (for screenshots). */
 @Composable
-internal fun SetupCardForTests() = SetupCard(
-    enabled = true, selected = true, sendHelperOn = false, showSendStep = true,
-    onEnable = {}, onSelect = {}, onSendHelper = {}, onUnlock = {}, onNotNow = {},
-)
+internal fun SetupCardForTests() = SetupCard(enabled = true, selected = false, onEnable = {}, onSelect = {})

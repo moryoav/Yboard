@@ -40,14 +40,12 @@ import com.yboard.keyboard.settings.Prefs
 import com.yboard.keyboard.settings.YboardSettings
 import com.yboard.keyboard.voice.ApiKeyStore
 import com.yboard.keyboard.voice.OpenAi
-import com.yboard.keyboard.voice.TranscriptionQuality
-import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @Composable
-fun VoiceScreen(settings: YboardSettings, onBack: () -> Unit) {
+fun VoiceScreen(settings: YboardSettings, onModels: () -> Unit, onBack: () -> Unit) {
     val context = LocalContext.current
     val preview = LocalInspectionMode.current
     val scope = rememberCoroutineScope()
@@ -160,118 +158,31 @@ fun VoiceScreen(settings: YboardSettings, onBack: () -> Unit) {
                         Text("Allow microphone")
                     }
                 }
-                HintText("Yboard only listens while the mic button on the keyboard is on.")
+                HintText("Yboard records between the Start and Stop taps.")
             }
         }
 
-        Section("Send by voice", searchable = true) {
-            var helperOn by remember { mutableStateOf(!preview && com.yboard.keyboard.voice.SendButtonService.isOn(context)) }
-            val lifecycle = androidx.compose.ui.platform.LocalLifecycleOwner.current.lifecycle
-            androidx.compose.runtime.DisposableEffect(lifecycle) {
-                val obs = androidx.lifecycle.LifecycleEventObserver { _, e ->
-                    if (e == androidx.lifecycle.Lifecycle.Event.ON_RESUME && !preview) {
-                        helperOn = com.yboard.keyboard.voice.SendButtonService.isOn(context)
-                    }
-                }
-                lifecycle.addObserver(obs)
-                onDispose { lifecycle.removeObserver(obs) }
-            }
-            if (helperOn) {
-                Row(Modifier.fillMaxWidth().padding(20.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(painterResource(R.drawable.ic_check_circle), null, tint = MaterialTheme.colorScheme.primary)
-                    Spacer(Modifier.size(10.dp))
-                    Text("\"Tap Send for me\" is on", style = MaterialTheme.typography.bodyLarge)
-                }
-            } else {
-                Text(
-                    "1. Tap the button below, then \"Yboard: tap Send for me\", and turn it on.\n" +
-                        "2. If Android says \"Restricted setting\", tap \"Unlock it\" below, then the ⋮ menu (top right) " +
-                        "→ \"Allow restricted settings\", and do step 1 again.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp),
-                )
-                Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Button(
-                        onClick = { context.startActivity(android.content.Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)) },
-                        modifier = Modifier.weight(1f),
-                    ) { Text("Turn on") }
-                    OutlinedButton(
-                        onClick = {
-                            context.startActivity(
-                                android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
-                                    .setData(android.net.Uri.parse("package:" + context.packageName))
-                            )
-                        },
-                        modifier = Modifier.weight(1f),
-                    ) { Text("Unlock it") }
-                }
-            }
-            HintText(
-                "Say \"send\" or \"תשלח\" and Yboard taps the app's Send button (WhatsApp, Telegram...). Android warns that it " +
-                    "can see your screen: Yboard only looks for the Send button, only when you say \"send\", and never saves anything. " +
-                    "Quicker for WhatsApp only: in WhatsApp, turn on Settings → Chats → \"Enter is send\"."
-            )
-        }
-
-        Section("Voice typing") {
+        Section("Dictation") {
             val opts = listOf("auto", "en", "he")
             SegmentRow("Languages you speak", listOf("Both", "English", "עברית"), opts.indexOf(settings.voiceLanguages).coerceAtLeast(0)) { i ->
                 Prefs.update { it.copy(voiceLanguages = opts[i]) }
             }
-            SwitchRow(
-                "Smart commands",
-                "Editing, punctuation and send commands in English and Hebrew. When off, their words are typed literally.",
-                settings.voiceCommands,
-            ) { b -> Prefs.update { it.copy(voiceCommands = b) } }
-        }
-
-        Section("Listening preferences", searchable = true) {
-            ChipRow("Transcription", TranscriptionQuality.entries.map { it.label }, settings.voiceQuality.ordinal, wrap = true) { i ->
-                Prefs.update { it.copy(voiceQuality = TranscriptionQuality.entries[i]) }
-            }
-            HintText(when (settings.voiceQuality) {
-                TranscriptionQuality.FASTEST -> "Shows words as soon as possible, with the least audio context."
-                TranscriptionQuality.FASTER -> "Words appear sooner, with less audio context."
-                TranscriptionQuality.BALANCED -> "Balances quick results with more context for accuracy."
-                TranscriptionQuality.ACCURATE -> "Waits for more audio context. Words may take longer to appear."
-                TranscriptionQuality.MOST_ACCURATE -> "Waits for the most audio context before showing words."
-            })
-            if (settings.voiceCommands) {
-                SliderRow("Voice command pause", settings.voicePauseMs.toFloat(), 250f..1500f,
-                    "${settings.voicePauseMs} ms", steps = 24) { value ->
-                    Prefs.update { it.copy(voicePauseMs = (value / 50).roundToInt() * 50) }
-                }
-                HintText("A pause can finish a recognized voice command. Short commands may run sooner.")
-            }
-            val silenceChoices = listOf(8, 15, 30, 0)
-            ChipRow("Stop after silence", listOf("8 sec", "15 sec", "30 sec", "Never"),
-                silenceChoices.indexOf(settings.voiceSilenceSeconds)) { i ->
-                Prefs.update { it.copy(voiceSilenceSeconds = silenceChoices[i]) }
-            }
-            HintText("Pauses during dictation keep the same audio context. This setting controls when the mic stops.")
+            NavRow(R.drawable.ic_tune, "Dictation review", "Model and reasoning settings", onModels)
         }
 
         Section("How to use it", searchable = true) {
             Text(
-                "Tap the mic on the keyboard and talk. Your words appear as you say them. " +
-                    "Tap the mic again to finish the last words. Typing a key, moving the cursor, or closing the keyboard stops it immediately.",
+                "Tap the mic on the keyboard to record. Tap Stop to transcribe the recording and revise the draft. " +
+                    "Typing a key, moving the cursor, or closing the keyboard cancels voice typing.",
                 style = MaterialTheme.typography.bodyMedium,
                 modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 12.dp),
             )
             Fold("Things you can say", Modifier.padding(start = 18.dp, end = 20.dp, bottom = 8.dp)) {
                 Text(
-                    "Choose when it stops after silence in Listening preferences. Commands below work when Smart commands is on.\n\n" +
-                    "Try saying:\n" +
-                    "•  \"hi question mark\" → hi?\n" +
-                    "•  \"delete that\" → removes what you just said\n" +
-                    "•  \"delete that word\" → removes the last word\n" +
-                    "•  \"new line\"\n" +
-                    "•  \"send\" / \"תשלח\" → sends the message\n" +
-                    "•  \"delete everything\" / \"תמחק הכול\" → clears the box (say \"undo\" right after to bring it back)\n" +
-                    "•  \"תמחק את זה\" / \"סימן שאלה\"",
+                    "•  \"It costs five thousand dollars. Change dollars to euros.\" → It costs 5000 euros.\n" +
+                    "•  \"Remove the last sentence\"\n" +
+                    "•  \"Remove the question mark\"\n" +
+                    "•  \"New line\" / \"שורה חדשה\"",
                     style = MaterialTheme.typography.bodyMedium,
                     modifier = Modifier.padding(start = 2.dp, top = 8.dp),
                 )
@@ -280,8 +191,8 @@ fun VoiceScreen(settings: YboardSettings, onBack: () -> Unit) {
 
         Section("Privacy") {
             FoldingText(
-                "Only the AI parts of Yboard use the internet, with your own key. While the mic is on, your voice " +
-                    "goes to OpenAI to be turned into text. For commands, the text just before the cursor goes too. " +
+                "When you tap Stop, Yboard sends the recording to OpenAI for transcription. " +
+                    "The review model receives the transcript and the full draft in the active field. " +
                     "AI predictions send the text before the cursor only when they're turned on. " +
                     "Sticker creation sends your message when you tap Sticker or Recreate. " +
                     "OpenAI charges your account for what you use.",

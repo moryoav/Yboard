@@ -71,7 +71,7 @@ class KeyboardSmokeInstrumentation : Instrumentation() {
             } else if (mode == "voice_regression") {
                 var passed = 0
                 var failure: Throwable? = null
-                runOnMainSync { try { passed = VoiceRegression.run(targetContext) + VoiceRegression.transport() } catch (e: Throwable) { failure = e } }
+                runOnMainSync { try { passed = VoiceRegression.run(targetContext) } catch (e: Throwable) { failure = e } }
                 failure?.let { throw it }
                 result.putString("result", "$passed voice controller regression scenarios passed; no cloud calls")
             } else if (mode == "usage_storage") {
