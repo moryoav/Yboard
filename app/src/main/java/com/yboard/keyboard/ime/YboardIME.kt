@@ -361,6 +361,7 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
         ensureNamePairs()
         applySystemBarChoice()
         editorInfo = info
+        if (!EditorPolicy.inlineAutofill(info.inputType, info.imeOptions)) clearAutofill()
         selecting = false
         selStart = info.initialSelStart
         selEnd = info.initialSelEnd
@@ -446,10 +447,15 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
         root?.showAutofill(emptyList(), emptyList())
     }
 
+    private fun canShowInlineAutofill(): Boolean = settings.autofillChips &&
+        voice?.isActive != true && currentInputEditorInfo?.let {
+            EditorPolicy.inlineAutofill(it.inputType, it.imeOptions)
+        } == true
+
     /** Android asks which chips the keyboard can show; Yboard asks for ones styled like its keys. */
     @RequiresApi(Build.VERSION_CODES.R)
     override fun onCreateInlineSuggestionsRequest(uiExtras: Bundle): InlineSuggestionsRequest? {
-        if (!settings.autofillChips) return null
+        if (!canShowInlineAutofill()) return null
         return try {
             AutofillChips.request(this, root?.settings?.theme ?: settings.theme)
         } catch (e: Exception) {
@@ -461,15 +467,19 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
     /** Logins / codes arrived (or an empty list: hide them). */
     @RequiresApi(Build.VERSION_CODES.R)
     override fun onInlineSuggestionsResponse(response: InlineSuggestionsResponse): Boolean {
+        if (!canShowInlineAutofill()) {
+            clearAutofill()
+            return false
+        }
         val round = ++autofillRound
         val list = response.inlineSuggestions
         android.util.Log.i("YboardAutofill", "autofill chips: ${list.size}")
-        if (list.isEmpty() || !settings.autofillChips) {
+        if (list.isEmpty()) {
             root?.showAutofill(emptyList(), emptyList())
             return true
         }
         AutofillChips.inflate(this, list) { chips, pinned ->
-            if (round == autofillRound) root?.showAutofill(chips, pinned)
+            if (round == autofillRound && canShowInlineAutofill()) root?.showAutofill(chips, pinned)
         }
         return true
     }
@@ -910,8 +920,9 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
         if (input == null) {
             cancelAiPredictions()
             val before = suggestionText.orEmpty()
+            if (before.isBlank() || selEnd < 0) { clearStrip(); return }
             val prefix = PredictionContext.prefix(before)
-            val corrections = if (selEnd >= 0) typingCorrections(prefix, before) else emptyList()
+            val corrections = typingCorrections(prefix, before)
             if (!renderTypingStrip(prefix, corrections, "spelling")) showModelNote("Sentence too long")
             return
         }

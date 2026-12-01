@@ -26,4 +26,16 @@ object EditorPolicy {
 
     fun personalized(inputType: Int, imeOptions: Int): Boolean = suggestions(inputType) &&
         imeOptions and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING == 0
+
+    /** Keep the keyboard tools in message and free-form multiline editors. */
+    fun inlineAutofill(inputType: Int, imeOptions: Int): Boolean {
+        if (!suggestions(inputType)) return true
+        if (imeOptions and EditorInfo.IME_MASK_ACTION == EditorInfo.IME_ACTION_SEND) return false
+        return when (inputType and InputType.TYPE_MASK_VARIATION) {
+            InputType.TYPE_TEXT_VARIATION_SHORT_MESSAGE, InputType.TYPE_TEXT_VARIATION_LONG_MESSAGE -> false
+            InputType.TYPE_TEXT_VARIATION_NORMAL, InputType.TYPE_TEXT_VARIATION_WEB_EDIT_TEXT ->
+                inputType and (InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_IME_MULTI_LINE) == 0
+            else -> true
+        }
+    }
 }

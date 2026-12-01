@@ -278,7 +278,8 @@ class VoiceTyping(
             val quick = LocalCommands.quickEndFrames(command)
             val frames = when {
                 quick > 0 -> quick
-                LocalCommands.trailingSend(shown) != null || VoiceEdits.looksLikeCommand(command) -> options.commandPauseFrames
+                LocalCommands.trailingSend(shown) != null || LocalCommands.isTextEdit(command) ||
+                    VoiceEdits.looksLikeCommand(command) -> options.commandPauseFrames
                 else -> 0
             }
             mic.setCommandPause(frames)
@@ -489,8 +490,10 @@ class VoiceTyping(
         LocalCommands.match(spoken, before, lastTyped(before))?.let { m ->
             Log.i(TAG, "phrase $n: command ${m.kind}")
             if (m.kind == LocalCommands.Kind.DELETE_ALL) { deleteEverything(); return }
-            if (m.kind == LocalCommands.Kind.REMOVE_TEXT) {
-                if (m.edit.remove.isNotEmpty()) apply(m.edit, remember = false, reinsertExistingText = true)
+            if (m.kind == LocalCommands.Kind.EDIT_TEXT) {
+                if (m.edit.remove.isNotEmpty() || m.edit.insert.isNotEmpty()) {
+                    apply(m.edit, remember = false, reinsertExistingText = true)
+                }
                 return
             }
             if (m.kind == LocalCommands.Kind.SEND) { send(); return }
@@ -706,9 +709,12 @@ class VoiceTyping(
             ?: (keyboardLanguage == "he")
 
     private fun insertDictation(spoken: String) {
-        val words = VoiceEdits.continuationCase(text.toString(), DictatedTimes.format(spoken), myNames)
+        val words = formatDictation(text.toString(), spoken)
         apply(VoiceEdit("", words), remember = true)
     }
+
+    private fun formatDictation(before: String, spoken: String): String =
+        VoiceEdits.continuationCase(before, DictatedNumbers.format(DictatedTimes.format(spoken)), myNames)
 
     private fun apply(edit0: VoiceEdit, remember: Boolean, reinsertExistingText: Boolean = false) {
         // Your names in the language you're speaking ("Yoav" in English, "יואב" in Hebrew).
@@ -737,6 +743,16 @@ class VoiceTyping(
             composing = ""
         }
         if (n > 0) {
+            if (reinsertExistingText && ic.getTextBeforeCursor(n, 0)?.toString() != before.takeLast(n)) {
+                Log.w(TAG, "edit: editor text changed before the command ran")
+                ic.endBatchEdit()
+                return
+            }
+            if (!ic.deleteSurroundingText(n, 0)) {
+                Log.w(TAG, "edit: editor rejected the deletion")
+                ic.endBatchEdit()
+                return
+            }
             typed.lastOrNull()?.takeIf { before.endsWith(it) }?.let { latest ->
                 typed.removeAt(typed.lastIndex)
                 val retainedTail = if (reinsertExistingText && n <= latest.length) edit.insert else ""
@@ -745,7 +761,6 @@ class VoiceTyping(
             }
             if (cursor >= 0) cursor = (cursor - n).coerceAtLeast(0)
             expectCursor(cursor)
-            ic.deleteSurroundingText(n, 0)
             text.setLength(text.length - n)
         }
         val prefix = text.toString()
@@ -779,7 +794,7 @@ class VoiceTyping(
             for (p in phrases.values) {
                 val shown = LocalCommands.preview(VoiceEdits.attachPunctuation(visiblePhrase(p)), smartCommands && !p.literal) ?: continue
                 val left = if (isEmpty()) before else toString()
-                val words = VoiceEdits.continuationCase(left, DictatedTimes.format(shown), myNames)
+                val words = formatDictation(left, shown)
                 append(VoiceEdits.forInsert(left, words))
             }
         }

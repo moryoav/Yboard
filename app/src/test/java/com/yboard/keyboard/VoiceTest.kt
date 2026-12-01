@@ -2,6 +2,7 @@ package com.yboard.keyboard
 
 import com.yboard.keyboard.settings.YboardSettings
 import com.yboard.keyboard.voice.ApiKeyStore
+import com.yboard.keyboard.voice.DictatedNumbers
 import com.yboard.keyboard.voice.DictatedTimes
 import com.yboard.keyboard.voice.LocalCommands
 import com.yboard.keyboard.voice.OpenAi
@@ -12,6 +13,7 @@ import com.yboard.keyboard.voice.Wav
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.math.PI
@@ -179,7 +181,7 @@ class VoiceTest {
     fun specificVoiceDeletionsKeepTheRestOfTheDraft() {
         fun apply(before: String, spoken: String): String {
             val match = LocalCommands.match(spoken, before, null)!!
-            assertEquals(LocalCommands.Kind.REMOVE_TEXT, match.kind)
+            assertEquals(LocalCommands.Kind.EDIT_TEXT, match.kind)
             assertTrue(before.endsWith(match.edit.remove))
             return before.removeSuffix(match.edit.remove) + match.edit.insert
         }
@@ -197,6 +199,31 @@ class VoiceTest {
         assertEquals(dictation, LocalCommands.preview(dictation, smart = true))
         assertEquals(null, LocalCommands.trailingEdit(dictation))
         assertTrue(VoiceEdits.looksLikeCommand("Replace Monday with now"))
+    }
+
+    @Test
+    fun spokenEditsCanShareAnUnpunctuatedTurn() {
+        val draft = "The meeting is on Monday. It costs 12.50 shekels"
+        val commands = "Remove the word is Change Monday to Tuesday Remove the last sentence"
+        assertEquals(draft to commands, LocalCommands.trailingEdit("$draft $commands"))
+        val edit = LocalCommands.match(commands, draft, null)!!.edit
+        assertEquals("The meeting on Tuesday.", draft.removeSuffix(edit.remove) + edit.insert)
+
+        val quoted = "He said 'remove the last sentence'."
+        assertNull(LocalCommands.trailingEdit(quoted))
+        assertNull(LocalCommands.trailingEdit("They want to change red to blue."))
+        assertNull(LocalCommands.match("Change that to Tuesday", draft, null))
+        assertEquals(VoiceEdit("שני בבוקר.", "שלישי בבוקר."),
+            LocalCommands.match("תחליף את שני בשלישי", "ניפגש ביום שני בבוקר.", null)?.edit)
+    }
+
+    @Test
+    fun formattingCommandUpdatesTheExistingAmountOrWritesDigits() {
+        val command = "Write five thousand in numbers, not in words."
+        assertEquals(VoiceEdit("five thousand shekels.", "5000 shekels."),
+            LocalCommands.match(command, "It costs five thousand shekels.", null)?.edit)
+        assertEquals(VoiceEdit("", ""), LocalCommands.match(command, "It costs 5,000 shekels.", null)?.edit)
+        assertEquals(VoiceEdit("", "5000"), LocalCommands.match(command, "", null)?.edit)
     }
 
     @Test
@@ -384,6 +411,23 @@ class VoiceTest {
         val unchanged = listOf("See you at ten.", "I have ten tickets.", "Meet at 22:00.", "13:10 p.m.",
             "twenty one p.m.", "10 AM/PM", "ניפגש בעשר.", "ניפגש בשש בלילה.")
         for (text in unchanged) assertEquals(text, DictatedTimes.format(text))
+    }
+
+    @Test
+    fun formatsSpokenQuantitiesAndPreservesExistingNumbers() {
+        assertEquals("It is 5000 shekels, plus 125 for the books.",
+            DictatedNumbers.format("It is five thousand shekels, plus one hundred and twenty-five for the books."))
+        assertEquals("Pay 2350 and leave 2.05 in the account.",
+            DictatedNumbers.format("Pay two thousand three hundred and fifty and leave two point zero five in the account."))
+        assertEquals("I bought 2 apples and 3 pears. It was -5 degrees.",
+            DictatedNumbers.format("I bought two apples and three pears. It was minus five degrees."))
+        assertEquals("המחיר 5000 שקלים והוא עלה מ-2350 שקלים.",
+            DictatedNumbers.format("המחיר חמשת אלפים שקלים והוא עלה מ-2350 שקלים."))
+        assertEquals("המחיר 2350 שקלים.", DictatedNumbers.format("המחיר אלפיים שלוש מאות וחמישים שקלים."))
+        val preserved = "One of them is the only one. Go one by one. Call at six. Code 0042, 5,000 and 12.50."
+        assertEquals(preserved, DictatedNumbers.format(preserved))
+        assertEquals("Meet in twenty twenty-five.", DictatedNumbers.format("Meet in twenty twenty-five."))
+        assertEquals("At 22:00 it was 5000.", DictatedNumbers.format(DictatedTimes.format("At ten p.m. it was five thousand.")))
     }
 
     @Test

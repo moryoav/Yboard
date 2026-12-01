@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.19.2
+
+- Restored the keyboard shortcuts, including the microphone, when opening an empty message composer.
+- Fixed spoken word replacements and sentence deletions, including repeated edits transcribed without punctuation between them.
+- Converted spoken quantities such as “five thousand” to digits during live and recorded dictation.
+
 ## 1.19.1
 
 - Fixed corrections and alternate suggestions sometimes leaving the tapped word unchanged.

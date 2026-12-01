@@ -8,6 +8,7 @@ import android.view.View
 import android.view.inputmethod.BaseInputConnection
 import android.view.inputmethod.ExtractedText
 import android.view.inputmethod.ExtractedTextRequest
+import android.view.inputmethod.InputConnection
 import com.yboard.keyboard.text.Dictionary
 import com.yboard.keyboard.text.MyWords
 import com.yboard.keyboard.voice.*
@@ -63,6 +64,7 @@ object VoiceRegression {
         smart: Boolean = true,
         namePairs: List<Pair<String, String>> = emptyList(),
         languages: List<String> = listOf("en", "he"),
+        private val remoteEditor: InputConnection? = null,
     ) : VoiceTyping.Host {
         val clock = Clock()
         val editor = Editor(context)
@@ -124,7 +126,7 @@ object VoiceRegression {
                     commandCalls++; error("Unexpected command request")
                 }
             }).also { it.start() }
-        override fun inputConnection() = editor
+        override fun inputConnection() = remoteEditor ?: editor
         override fun onVoiceUi(status: String?, level: Float, listening: Boolean) {
             this.status = status
         }
@@ -135,8 +137,21 @@ object VoiceRegression {
         fun audio() { micPending = true; micListener.onAudio(ByteArray(24000) { 1 }) }
         fun phrase() { audio(); micPending = false; micListener.onPhraseEnd(); clock.advance() }
         fun finish(id: String, words: String) { voice.onCommitted(id); voice.onCompleted(id, words); clock.advance() }
-        fun text() = editor.content.toString()
+        fun text() = if (remoteEditor == null) editor.content.toString()
+            else checkNotNull(remoteEditor.getTextBeforeCursor(1000, 0)).toString()
         fun close() { voice.end(); clock.advance() }
+    }
+
+    fun checkComposer(context: Context, connection: InputConnection) {
+        val f = Fixture(context, remoteEditor = connection)
+        try {
+            val draft = "The tuition is five thousand shekels a day. I will pay tomorrow"
+            val commands = " Remove the last sentence Change day to month"
+            f.audio(); f.voice.onDelta("composer", draft + commands)
+            check(f.text() == "The tuition is 5000 shekels a day. I will pay tomorrow") { f.text() }
+            f.phrase(); f.finish("composer", draft + commands)
+            check(f.text() == "The tuition is 5000 shekels a month." && f.commandCalls == 0) { f.text() }
+        } finally { f.close() }
     }
 
     fun run(context: Context): Int {
@@ -343,6 +358,33 @@ object VoiceRegression {
             f.phrase(); f.finish("two", "Delete that.")
             check(f.text().isEmpty()) { f.text() }
         })
+        scenario({ f ->
+            val words = "Keep this sentence. I paid 5000 shekels is a month"
+            val commands = " Remove the word is Remove the last sentence Remove the last sentence"
+            f.audio(); f.voice.onDelta("edits", words)
+            f.voice.onDelta("edits", commands)
+            check(f.text() == words && f.pauseHints.last() > 0) { f.text() }
+            f.phrase(); f.finish("edits", "$words$commands")
+            check(f.text().isEmpty() && f.commandCalls == 0) { f.text() }
+        })
+        scenario({ f ->
+            f.audio(); f.voice.onDelta("price", "The tuition is five thousand")
+            check(f.text() == "The tuition is 5000") { f.text() }
+            val words = "The tuition is five thousand shekels a day."
+            val command = " Write five thousand in numbers, not in words."
+            f.voice.onDelta("price", " shekels a day.$command")
+            check(f.text() == "The tuition is 5000 shekels a day.") { f.text() }
+            f.phrase(); f.finish("price", "$words$command")
+            check(f.text() == "The tuition is 5000 shekels a day." && f.commandCalls == 0) { f.text() }
+            f.phrase(); f.finish("replace", "Change the word day to month")
+            check(f.text() == "The tuition is 5000 shekels a month." && f.commandCalls == 0) { f.text() }
+        })
+        scenario({ f ->
+            f.voice.onClosed("offline", 0); f.clock.advance()
+            f.results.add("I'll pay twenty-five shekels.")
+            f.phrase()
+            check(f.fileCalls == 1 && f.text() == "I'll pay 25 shekels.") { f.text() }
+        }, smart = false)
         scenario({ f ->
             val words = "I'm going to pick Lilac up."
             val first = " Instead of that, no, remove the last three words"

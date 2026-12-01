@@ -4,9 +4,12 @@ import android.app.Instrumentation
 import android.content.Context
 import android.content.Intent
 import android.graphics.Rect
+import android.os.Build
+import android.os.Bundle
 import android.os.SystemClock
 import android.text.InputType
 import android.view.MotionEvent
+import android.view.View
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.inputmethod.EditorInfo
 import com.yboard.keyboard.ime.TypingDiagnostics
@@ -15,8 +18,11 @@ import com.yboard.keyboard.keyboard.KeyDef
 import com.yboard.keyboard.keyboard.KeyType
 import com.yboard.keyboard.keyboard.KeyboardRootView
 import com.yboard.keyboard.keyboard.KeyboardView
+import com.yboard.keyboard.keyboard.ToolbarView
 import com.yboard.keyboard.local.QwenModel
 import com.yboard.keyboard.settings.Prefs
+import com.yboard.keyboard.settings.ToolbarShortcut
+import com.yboard.keyboard.settings.ToolbarShortcuts
 import com.yboard.keyboard.text.Pt
 import com.yboard.keyboard.text.SentenceContext
 import com.yboard.keyboard.text.Suggester
@@ -37,7 +43,8 @@ internal class PredictionImeChecks(private val instrumentation: Instrumentation)
     }
     private fun field(name: String) = YboardIME::class.java.getDeclaredField(name).apply { isAccessible = true }
     @Suppress("UNCHECKED_CAST") private fun slots() = field("slotWords").get(ime) as List<String>
-    private fun keyboard() = (field("root").get(ime) as KeyboardRootView).keyboard
+    private fun root() = field("root").get(ime) as KeyboardRootView
+    private fun keyboard() = root().keyboard
     private fun pendingSwipes() = (field("pendingSwipes").get(ime) as Collection<*>).size
     private fun text() = ime.currentInputConnection?.getTextBeforeCursor(SentenceContext.READ_LIMIT, 0)?.toString().orEmpty()
     private fun draft() = text() + ime.currentInputConnection.getTextAfterCursor(SentenceContext.READ_LIMIT, 0)?.toString().orEmpty()
@@ -89,6 +96,62 @@ internal class PredictionImeChecks(private val instrumentation: Instrumentation)
         check(found) { "IME service was not started by the probe editor" }
         await("synthetic editor connection") { text() == value }
         return true
+    }
+
+    fun checkComposerToolbar(): String {
+        check(Build.VERSION.SDK_INT >= Build.VERSION_CODES.R)
+        Prefs.init(instrumentation.targetContext)
+        val saved = Prefs.current
+        try {
+            onMain { Prefs.update { it.copy(language = "en", english = true, suggestions = true, autoCaps = false,
+                toolbar = true, toolbarShortcuts = ToolbarShortcuts(), autofillChips = true, sendHelperPrompt = false) } }
+            val multiline = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
+            launch("", multiline or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES)
+            onMain {
+                val toolbar = root().toolbar
+                check(toolbar.visibility == View.VISIBLE && !toolbar.showingSuggestions)
+                check(ime.onCreateInlineSuggestionsRequest(Bundle()) == null) { "Multiline composer requested inline autofill" }
+                val tools = root().settings.toolbarShortcuts.visible
+                val mic = tools.indexOf(ToolbarShortcut.MIC)
+                check(mic >= 0)
+                val listener = toolbar.listener
+                var tapped: ToolbarShortcut? = null
+                toolbar.listener = object : ToolbarView.Listener {
+                    override fun onToolbar(action: ToolbarShortcut) { tapped = action }
+                }
+                try {
+                    val x = toolbar.width * (mic + 0.5f) / tools.size
+                    val y = toolbar.height / 2f
+                    for (touch in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+                        val time = SystemClock.uptimeMillis()
+                        val event = MotionEvent.obtain(time, time, touch, x, y, 0)
+                        try { check(toolbar.dispatchTouchEvent(event)) } finally { event.recycle() }
+                    }
+                    check(tapped == ToolbarShortcut.MIC) { "Microphone tap did not reach the shortcut" }
+                } finally { toolbar.listener = listener }
+            }
+            val word = "coompleti"
+            onMain { word.forEach { ime.onKey(KeyDef(KeyType.CHAR, it.toString())) } }
+            await("typing suggestions for the draft") { text() == word && "completion" in slots() }
+            onMain { repeat(word.length) { ime.onKey(KeyDef(KeyType.BACKSPACE)) } }
+            await("toolbar after deleting the draft") { text().isEmpty() && !root().toolbar.showingSuggestions }
+            onMain { VoiceRegression.checkComposer(instrumentation.targetContext, ime.currentInputConnection) }
+
+            launch("", InputType.TYPE_CLASS_TEXT, EditorInfo.IME_ACTION_SEND)
+            onMain {
+                check(ime.onCreateInlineSuggestionsRequest(Bundle()) == null) { "Single-line message composer requested inline autofill" }
+            }
+            launch("", InputType.TYPE_CLASS_NUMBER)
+            onMain {
+                check(ime.onCreateInlineSuggestionsRequest(Bundle()) != null) { "Numeric code field lost inline autofill" }
+            }
+            if (launch("", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD)) {
+                onMain {
+                    check(ime.onCreateInlineSuggestionsRequest(Bundle()) != null) { "Password field lost inline autofill" }
+                }
+            }
+            return "Composer shortcuts and mic tap, typing suggestions, remote-editor voice edits, and password/code autofill passed"
+        } finally { onMain { Prefs.update { saved } } }
     }
 
     /** Measures the real IME from synthetic finger lift until the editor receives the word. */

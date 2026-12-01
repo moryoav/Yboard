@@ -2,11 +2,8 @@ package com.yboard.keyboard.voice
 
 /** Formats clock times whose hour, minutes and half of the day can be read from the transcript. */
 internal object DictatedTimes {
-    private val englishNumbers = listOf(
-        "zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine",
-        "ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen",
-    )
-    private val tens = mapOf("twenty" to 20, "thirty" to 30, "forty" to 40, "fifty" to 50)
+    private val englishNumbers = DictatedNumbers.englishSmall
+    private val tens = DictatedNumbers.englishTens.filterValues { it < 60 }
     private val units = englishNumbers.subList(1, 10).joinToString("|")
     private val hours = englishNumbers.subList(1, 13).joinToString("|")
     private val minutes = "[0-5]?[0-9]|oh[ \\t-]+(?:$units|[1-9])|" +

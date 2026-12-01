@@ -2,13 +2,13 @@ package com.yboard.keyboard.voice
 
 /**
  * Voice commands Yboard understands by itself, instantly and without the internet:
- * "delete that", "delete that word", "new line", "question mark"... in English and Hebrew.
- * Anything trickier ("replace Monday with Tuesday") goes to the AI.
+ * "delete that", "replace Monday with Tuesday", "new line", "question mark" and other
+ * bounded edits. Open-ended instructions go to the AI.
  */
 object LocalCommands {
 
     /** What a whole-phrase command did (for the log; never contains the user's words). */
-    enum class Kind { DELETE_PHRASE, DELETE_WORD, DELETE_SENTENCE, DELETE_ALL, REMOVE_TEXT, UNDO, NEW_LINE, NEW_PARAGRAPH, PUNCTUATION, CANCEL_PHRASE, SEND }
+    enum class Kind { DELETE_PHRASE, DELETE_WORD, DELETE_SENTENCE, DELETE_ALL, EDIT_TEXT, UNDO, NEW_LINE, NEW_PARAGRAPH, PUNCTUATION, CANCEL_PHRASE, SEND }
 
     class Match(val kind: Kind, val edit: VoiceEdit)
 
@@ -36,9 +36,11 @@ object LocalCommands {
         "תמחק מילה אחרונה", "תוריד את המילה האחרונה", "תוריד מילה",
     )
     private val deleteSentence = setOf(
-        "delete the last sentence", "delete that sentence", "delete the sentence", "delete last sentence",
-        "remove the last sentence", "erase the last sentence",
+        "delete the last sentence", "delete that sentence", "delete the sentence", "delete last sentence", "delete the previous sentence",
+        "remove the last sentence", "remove that sentence", "remove the sentence", "remove last sentence", "remove the previous sentence",
+        "erase the last sentence", "erase that sentence", "erase the sentence", "erase last sentence", "erase the previous sentence",
         "תמחק את המשפט", "תמחק את המשפט האחרון", "מחק את המשפט האחרון", "מחק את המשפט", "תמחק את המשפט הזה",
+        "מחקי את המשפט האחרון", "תמחקי את המשפט האחרון", "תמחוק את המשפט האחרון", "תוריד את המשפט האחרון",
     )
     private val deleteAll = setOf(
         "delete everything", "clear everything", "delete all", "clear all", "erase everything", "delete all of it",
@@ -132,7 +134,7 @@ object LocalCommands {
      * "new", "question" ... so command words aren't flashed in the text field while you talk.
      */
     fun mightBeCommand(spoken: String): Boolean {
-        if (quotedPunctuation(spoken)) return false
+        if (startsWithQuote(spoken)) return false
         val n = normalize(spoken)
         if (n.isEmpty()) return false
         val bare = withoutInsertVerb(n)
@@ -156,8 +158,9 @@ object LocalCommands {
         val t = if (smart) trailingEdit(raw)?.first ?: trailingSend(raw) ?: raw else raw
         if (t.isEmpty()) return ""
         if (!smart) return t
+        if (startsWithQuote(t)) return spokenPunctuation(t)
         if (mightBeCommand(t)) return null
-        if (VoiceEdits.looksLikeCommand(t, preview = true)) return null
+        if (isTextEdit(t) || VoiceEdits.looksLikeCommand(t, preview = true)) return null
         val words = t.split(Regex("\\s+")).toMutableList()
         while (words.isNotEmpty()) {
             val last = words.last().lowercase().trim { !it.isLetter() }
@@ -181,9 +184,9 @@ object LocalCommands {
         while (changed && n.isNotEmpty()) {
             changed = false
             for (f in fillers) {
-                if (n == f) { n = ""; changed = true; break }
-                if (n.startsWith("$f ")) { n = n.removePrefix("$f "); changed = true }
-                if (trimTrailingFillers && n.endsWith(" $f")) { n = n.removeSuffix(" $f"); changed = true }
+                if (n.equals(f, ignoreCase = true)) { n = ""; changed = true; break }
+                if (n.startsWith("$f ", ignoreCase = true)) { n = n.drop(f.length + 1); changed = true }
+                if (trimTrailingFillers && n.endsWith(" $f", ignoreCase = true)) { n = n.dropLast(f.length + 1); changed = true }
             }
         }
         return n
@@ -194,8 +197,8 @@ object LocalCommands {
      * that is still at the end of the text (what "delete that" removes), or null.
      */
     fun match(spoken: String, before: String, lastPhrase: String?): Match? {
-        if (quotedPunctuation(spoken)) return null
-        removalCommands(spoken)?.let { return Match(Kind.REMOVE_TEXT, removeText(before, it)) }
+        if (startsWithQuote(spoken)) return null
+        textCommands(spoken)?.let { return Match(Kind.EDIT_TEXT, editText(before, it)) }
         val stripped = normalize(spoken)
         val raw = clean(spoken)
         if (stripped.isEmpty() && raw.isEmpty()) return null
@@ -270,7 +273,7 @@ object LocalCommands {
      * longer command starts with ("delete that" / "delete that word") waits a little more.
      */
     fun quickEndFrames(spoken: String): Int {
-        if (quotedPunctuation(spoken)) return 0
+        if (startsWithQuote(spoken)) return 0
         val stripped = normalize(spoken)
         val raw = clean(spoken)
         val forms = listOf(stripped, raw, withoutInsertVerb(stripped)).filter { it.isNotEmpty() }.distinct()
@@ -281,7 +284,7 @@ object LocalCommands {
     private fun isInsert(n: String) = n in newLine || n in newParagraph || n in punctuation
     private fun isKnown(n: String) = n in allPhrases
 
-    private val sentenceBreak = Regex("(?<=[.!?…])[ \\t]+|[\\r\\n]+[ \\t]*")
+    private val sentenceBreak = Regex("""(?<=[.!?…])[ \t]+|(?<=[.!?…]["”’')\]])[ \t]+|[\r\n]+[ \t]*""")
     private val abbreviations = setOf("e.g.", "i.e.", "mr.", "mrs.", "ms.", "dr.", "prof.")
     private val initial = Regex("[A-Za-z]\\.")
 
@@ -290,20 +293,41 @@ object LocalCommands {
         lastWord.lowercase() !in abbreviations && !initial.matches(lastWord)
     }
 
-    /** A spoken edit can follow a complete sentence in the same transcription turn. */
+    private val editIntroductions = setOf(
+        "to", "can", "could", "would", "should", "will", "must", "might", "may", "you", "i", "we", "they", "he", "she",
+        "don't", "never", "not", "please", "just", "and", "or", "but", "say", "says", "said", "saying", "read", "words", "quote",
+        "אל", "לא", "אמר", "אמרה", "אמרתי", "שתוכל", "תוכל", "אפשר",
+    )
+    private val correctionLeadIn = Regex("""(?:[ \t]+(?:instead of that|no|oops|actually|okay)[ \t]*[,;]?)+$""", RegexOption.IGNORE_CASE)
+
+    /** Splits a finished edit from dictation, even if the transcriber omitted the pause. */
     fun trailingEdit(spoken: String): Pair<String, String>? {
-        val body = spoken.trimEnd { it.isWhitespace() || it in ".!?…" }
-        if (removalCommands(body) != null) return null
+        val body = spoken.trimEnd()
+        if (isTextEdit(body)) return null
         val separators = sentenceBreaks(body).toList()
-        // Take the entire command suffix when several supported deletions share one turn.
-        val separator = separators.firstOrNull { removalCommands(body.substring(it.range.last + 1)) != null }
-            ?: separators.lastOrNull() ?: return null
-        val tail = spoken.substring(separator.range.last + 1)
+        val separated = separators.firstOrNull { isTextEdit(body.substring(it.range.last + 1)) }
+        val inline = editWord.findAll(body).firstNotNullOfOrNull { token ->
+            if (token.value.lowercase() !in editingVerbs) return@firstNotNullOfOrNull null
+            val start = token.range.first
+            val prefix = body.substring(0, start).trimEnd()
+            val left = prefix.replace(correctionLeadIn, "").trimEnd(' ', '\t', ',', ';', ':')
+            if (left.isEmpty() || left.last() in openQuotes) return@firstNotNullOfOrNull null
+            val prior = editWord.findAll(left).lastOrNull()?.value?.lowercase()?.replace('’', '\'')
+            if (left.last() !in ".!?…" && prior in editIntroductions) return@firstNotNullOfOrNull null
+            val tail = body.substring(start)
+            if (isTextEdit(tail)) Triple(start, left, tail) else null
+        }
+        if (inline != null && (separated == null || inline.first < separated.range.last + 1)) {
+            return inline.second to inline.third
+        }
+        val separator = separated ?: separators.lastOrNull() ?: return null
+        val tail = body.substring(separator.range.last + 1)
+        if (startsWithQuote(tail)) return null
         val command = normalize(tail)
         if (command in send || command in sendMisheard || command in punctuation ||
             command in newLine || command in newParagraph) return null
-        if (!isKnown(command) && !VoiceEdits.looksLikeCommand(tail)) return null
-        return spoken.substring(0, separator.range.first) to tail
+        if (separated == null && !isKnown(command) && !VoiceEdits.looksLikeCommand(tail)) return null
+        return body.substring(0, separator.range.first) to tail
     }
 
     /** The last sentence within dictation added in this turn, including its separating space. */
@@ -312,24 +336,43 @@ object LocalCommands {
         return spoken.substring(separator.range.first)
     }
 
-    private val editWord = Regex("""[\p{L}\p{M}\p{N}]+(?:['’\p{Pd}][\p{L}\p{M}\p{N}]+)*""")
-    private val counts = listOf("one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten")
-    private val removal = Regex(
-        """(?<!\S)(?:delete|remove|erase) (?:the word (?<word>${editWord.pattern})|""" +
+    private val editWord = Regex("""(?:[0-9]+(?:[.,][0-9]+)+(?![\p{L}\p{N}])|[\p{L}\p{M}\p{N}]+(?:['’\p{Pd}][\p{L}\p{M}\p{N}]+)*)""")
+    private val counts = DictatedNumbers.englishSmall.subList(1, 11)
+    private val deletions = setOf("delete", "remove", "erase")
+    private val hebrewDeletions = setOf("מחק", "מחקי", "תמחק", "תמחקי", "תמחוק", "תוריד")
+    private val hebrewChanges = setOf("החלף", "תחליף", "תחליפי", "שנה", "תשנה", "תשני")
+    private val editingVerbs = deletions + hebrewDeletions + hebrewChanges + setOf("replace", "change", "write", "type", "put")
+    private val textCommand = Regex(
+        """(?<!\S)(?:${deleteSentence.sortedByDescending(String::length).joinToString("|", "(?<sentence>", ")")}|""" +
+            """(?:${deletions.joinToString("|")}) (?:the word (?<word>${editWord.pattern})|""" +
             """the last (?<count>[1-9][0-9]*|${counts.joinToString("|")}) words?|""" +
-            """(?:everything|all(?: the text)?) after the last (?:period|full stop))(?!\S)""",
+            """(?<afterPeriod>(?:everything|all(?: the text)?) after the last (?:period|full stop)))|""" +
+            """(?:${hebrewDeletions.joinToString("|")}) (?:את )?המילה (?<heWord>${editWord.pattern})|""" +
+            """(?:replace|change) (?<wordLabel>the word )?(?<old>${editWord.pattern}) (?:with|by|to|into) (?:the word )?(?<new>${editWord.pattern})|""" +
+            """(?:${hebrewChanges.joinToString("|")}) (?:את )?(?:המילה )?(?<heOld>${editWord.pattern}) [בל][ \p{Pd}]?(?<heNew>${editWord.pattern})|""" +
+            """(?:write|type|put) (?:the number )?(?<number>${editWord.pattern}(?: ${editWord.pattern})*?) """ +
+            """(?:in (?:digits|numbers|numerals)|as (?:digits|a number|numerals))(?: not in words)?)(?!\S)""",
+        RegexOption.IGNORE_CASE,
     )
     private val commandLinks = setOf("", "and", "then", "and then")
+    private val relativeTargets = setOf("that", "this", "it")
 
-    /** Recognize only complete deletions, allowing several commands in one transcript. */
-    private fun removalCommands(spoken: String): List<MatchResult>? {
-        val words = editWord.findAll(spoken).joinToString(" ") { it.value.lowercase() }
+    fun isTextEdit(spoken: String): Boolean = textCommands(spoken) != null
+
+    /** Recognize a complete sequence of bounded edits and keep replacement spellings as heard. */
+    private fun textCommands(spoken: String): List<MatchResult>? {
+        if (startsWithQuote(spoken)) return null
+        val words = editWord.findAll(spoken).joinToString(" ") { it.value }
         fun parse(text: String): List<MatchResult>? {
-            val matches = removal.findAll(text).toList()
+            if (text.substringBefore(' ').lowercase() !in editingVerbs) return null
+            val matches = textCommand.findAll(text).toList()
             var end = 0
             for (match in matches) {
-                val gap = text.substring(end, match.range.first).trim()
+                val gap = text.substring(end, match.range.first).trim().lowercase()
                 if ((end == 0 && gap.isNotEmpty()) || gap !in commandLinks) return null
+                if (match.groups["wordLabel"] == null && match.groups["old"]?.value?.lowercase() in relativeTargets) return null
+                val number = match.groups["number"]?.value
+                if (number != null && DictatedNumbers.exactValue(number) == null) return null
                 end = match.range.last + 1
             }
             return matches.takeIf { it.isNotEmpty() && end == text.length }
@@ -339,45 +382,64 @@ object LocalCommands {
         return parse(withoutLeadIn) ?: parse(withoutFillers(withoutLeadIn, trimTrailingFillers = true))
     }
 
-    private fun removeText(before: String, commands: List<MatchResult>): VoiceEdit {
+    private data class TextChange(val start: Int, val end: Int, val insert: String = "")
+
+    private fun editText(before: String, commands: List<MatchResult>): VoiceEdit {
         var after = before
         var firstChange = before.length
         for (command in commands) {
-            val word = command.groups["word"]?.value
-            val count = command.groups["count"]?.value
-            val start: Int
-            val end: Int
-            when {
-                word != null -> {
-                    val spelling = word.replace('’', '\'')
-                    val target = editWord.findAll(after).lastOrNull {
-                        it.value.replace('’', '\'').equals(spelling, ignoreCase = true)
-                    } ?: continue
-                    val right = target.range.last + 1
-                    val spaces = after.substring(right).takeWhile { it == ' ' || it == '\t' }.length
-                    val left = target.range.first
-                    start = if (spaces == 0 || right + spaces == after.length) beforeHorizontalSpace(after, left) else left
-                    end = right + spaces
-                }
-                count != null -> {
-                    val words = editWord.findAll(after).toList()
-                    val amount = count.toIntOrNull() ?: (counts.indexOf(count) + 1)
-                    if (amount !in 1..words.size) continue
-                    start = beforeHorizontalSpace(after, words[words.size - amount].range.first)
-                    end = if (start == 0 || VoiceEdits.endsSentence(after.substring(0, start))) after.length
-                    else words.last().range.last + 1
-                }
-                else -> {
-                    val period = after.lastIndexOf('.')
-                    if (period < 0 || period == after.lastIndex) continue
-                    start = period + 1
-                    end = after.length
-                }
+            fun operand(vararg names: String) = names.firstNotNullOfOrNull { command.groups[it]?.value }
+            val word = operand("word", "heWord", "old", "heOld")
+            val replacement = operand("new", "heNew")
+            val count = operand("count")
+            val number = operand("number")
+            val change = when {
+                command.value.lowercase() in deleteWord -> TextChange(after.length - lastWord(after).length, after.length)
+                word != null -> changeWord(after, word, replacement)
+                count != null -> removeWords(after, count)
+                number != null -> writeNumber(after, checkNotNull(DictatedNumbers.exactValue(number)))
+                operand("sentence") != null -> TextChange(after.length - lastSentence(after).length, after.length)
+                else -> after.lastIndexOf('.').takeIf { it >= 0 }?.let { TextChange(it + 1, after.length) }
+            } ?: continue
+            if (change.start < change.end || change.insert.isNotEmpty()) {
+                firstChange = minOf(firstChange, change.start)
+                after = after.replaceRange(change.start, change.end, change.insert)
             }
-            firstChange = minOf(firstChange, start)
-            after = after.removeRange(start, end)
         }
         return VoiceEdit(before.substring(firstChange), after.substring(firstChange))
+    }
+
+    private fun changeWord(text: String, word: String, replacement: String?): TextChange? {
+        val spelling = word.replace('’', '\'')
+        val target = editWord.findAll(text).lastOrNull { it.value.replace('’', '\'').equals(spelling, ignoreCase = true) }
+            ?: return null
+        val start = target.range.first
+        val end = target.range.last + 1
+        if (replacement != null) {
+            val insert = if (target.value.first().isUpperCase()) replacement.replaceFirstChar { it.uppercaseChar() }
+            else replacement
+            return TextChange(start, end, insert)
+        }
+        val spaces = text.substring(end).takeWhile { it == ' ' || it == '\t' }.length
+        val left = if (spaces == 0 || end + spaces == text.length) beforeHorizontalSpace(text, start) else start
+        return TextChange(left, end + spaces)
+    }
+
+    private fun removeWords(text: String, count: String): TextChange? {
+        val words = editWord.findAll(text).toList()
+        val amount = count.toIntOrNull() ?: (counts.indexOf(count.lowercase()) + 1)
+        if (amount !in 1..words.size) return null
+        val start = beforeHorizontalSpace(text, words[words.size - amount].range.first)
+        val end = if (start == 0 || VoiceEdits.endsSentence(text.substring(0, start))) text.length
+        else words.last().range.last + 1
+        return TextChange(start, end)
+    }
+
+    private fun writeNumber(text: String, digits: String): TextChange? {
+        val mention = DictatedNumbers.lastMention(text, digits)
+            ?: return TextChange(text.length, text.length, VoiceEdits.forInsert(text, digits))
+        if (mention.value.none(Char::isLetter)) return null
+        return TextChange(mention.range.first, mention.range.last + 1, digits)
     }
 
     private fun beforeHorizontalSpace(text: String, index: Int): Int =
@@ -428,17 +490,7 @@ object LocalCommands {
     }
 
     /** The last sentence (with the space in front of it). */
-    fun lastSentence(before: String): String {
-        val t = before.trimEnd()
-        if (t.isEmpty()) return before
-        var end = t.length
-        while (end > 0 && t[end - 1] in ".!?…") end--  // the sentence's own full stop
-        var i = end
-        while (i > 0 && t[i - 1] !in ".!?…\n") i--
-        while (i < end && t[i] == ' ') i++
-        while (i > 0 && t[i - 1] == ' ') i--
-        return before.substring(i)
-    }
+    fun lastSentence(before: String): String = latestDictatedSentence(before)
 
     private val standaloneMarks = setOf("dot", "dash", "hyphen", "at sign", "מקף")
     private val inlineMarks = punctuation.filterKeys { it !in standaloneMarks } +
@@ -452,6 +504,7 @@ object LocalCommands {
     private val wordBeforeMark = Regex("""[\p{L}\p{M}]+(?:['’][\p{L}\p{M}]+)?$""")
     private val openQuotes = "\"“‘'«"
     private val closeQuotes = "\"”’'»"
+    fun startsWithQuote(text: String): Boolean = text.trimStart().firstOrNull()?.let { it in openQuotes } == true
     private val sentenceInitial = Regex("""^[ \t\r\n]*["“‘]?(?<letter>[a-z])""")
     private val literalMarkIntroductions = setOf(
         "a", "an", "the", "this", "that", "each", "every", "any", "another", "your", "my", "our", "their",
@@ -482,11 +535,6 @@ object LocalCommands {
     )
     private val hebrewPeriodContinuation = Regex("""^\s*[,;:]?\s*(?:אחת|קטנה|גדולה|חשובה|של|על)\b""")
     private val capitalizedSentenceStart = Regex("""^[A-Z][a-z]+\s+\p{L}""")
-
-    private fun quotedPunctuation(spoken: String): Boolean {
-        val t = spoken.trim().trimEnd('.', ',', '?', '!', ';', ':', '…')
-        return t.length > 2 && t.first() in openQuotes && t.last() in closeQuotes && clean(t) in punctuation
-    }
 
     private fun isSpokenMark(text: String, match: MatchResult, word: String): Boolean {
         val start = match.groups[2]!!.range.first

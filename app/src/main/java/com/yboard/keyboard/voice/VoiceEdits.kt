@@ -88,6 +88,7 @@ object VoiceEdits {
      * dictation should neither interrupt the audio turn nor hide the live transcript.
      */
     fun looksLikeCommand(spoken: String, preview: Boolean = false): Boolean {
+        if (LocalCommands.startsWithQuote(spoken)) return false
         val words = LocalCommands.normalize(spoken, trimTrailingFillers = false)
         val replacement = wordReplacement.matchEntire(words)
         return (replacement != null && (preview || replacement.groups[1] != null)) ||
