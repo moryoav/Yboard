@@ -33,6 +33,10 @@ class MicStream(private val listener: Listener, private val options: VoiceOption
         vad?.quickEndFrames = frames
     }
 
+    override fun requestTurnEnd(stillCurrent: () -> Boolean) {
+        vad?.requestTurnEnd(stillCurrent)
+    }
+
     override fun start() {
         if (running) return
         running = true

@@ -110,6 +110,9 @@ object VoiceRegression {
                             pauseHints.add(frames)
                             vad.quickEndFrames = frames
                         }
+                        override fun requestTurnEnd(stillCurrent: () -> Boolean) {
+                            vad.requestTurnEnd(stillCurrent)
+                        }
                     }
                 }
                 override fun connection(key: String, languages: List<String>, listener: LiveTranscriber.Listener,
@@ -166,11 +169,11 @@ object VoiceRegression {
             check(f.text() == "The tuition is 5000 dollars a month." && f.commandCalls == 0) { f.text() }
 
             val commitsBeforeCommand = f.commits.size
-            f.speak(); f.voice.onDelta("currency", "Change the word dollars into")
-            f.pause(1_500)
-            check(f.commits.size == commitsBeforeCommand + 1) { "The editor's replacement did not commit" }
-            f.finish("currency", "Change the word dollars into euros.")
-            check(f.text() == "The tuition is 5000 euros a month." && f.commandCalls == 0) { f.text() }
+            f.speak(); f.voice.onDelta("currency", "Replace dollars with euros")
+            f.clock.advance(1_000)
+            f.speak(); f.clock.advance(); f.clock.advance(1_000)
+            check(f.commits.size == commitsBeforeCommand + 1) { "The editor's audio turn did not commit" }
+            check(f.text() == "The tuition is 5000 euros a month." && !f.micStopped && f.commandCalls == 0) { f.text() }
         } finally { f.close() }
     }
 
@@ -410,6 +413,57 @@ object VoiceRegression {
             // The service can hold the replacement word until this audio turn is committed.
             f.finish("currency", "Replace the word dollars with euros.")
             check(f.text() == draft.replace("dollars", "euros") && f.voice.isActive && f.commandCalls == 0) { f.text() }
+        })
+        scenario({ f ->
+            val draft = "I'm testing dictation with numbers. This will cost 5000 dollars."
+            val replacement = draft.replace("dollars", "euros")
+            f.phrase(); f.finish("draft", draft)
+            f.speak(); f.voice.onDelta("currency", "Replace dollars with euros")
+            check(f.status == "“Replace dollars with euros”" && f.text() == draft) { f.status.orEmpty() }
+
+            // Background noise can keep the microphone from reporting a quiet pause.
+            // The service sends no completion, and the mic is never stopped.
+            f.clock.advance(1_000)
+            f.speak(); f.clock.advance(); f.clock.advance(1_000)
+            check(f.text() == replacement) { "The complete command stayed in the toolbar: ${f.status}; ${f.text()}" }
+            check(f.voice.isActive && !f.micStopped && f.commits.size == 2 && f.commandCalls == 0 && f.fileCalls == 0)
+
+            f.voice.onCommitted("currency")
+            f.voice.onCompleted("currency", "Replace euros with dollars.")
+            f.voice.onFailed("currency", "Late failure for the finished turn")
+            check(f.text() == replacement) { "A late final transcript executed an edit again: ${f.text()}" }
+            f.phrase(); f.finish("next", "I'll bring it tomorrow.")
+            check(f.text() == "$replacement I'll bring it tomorrow." && f.voice.isActive && !f.micStopped) { f.text() }
+        })
+        scenario({ f ->
+            val draft = "This will cost five thousand dollars."
+            f.speak(); f.voice.onDelta("currency", "$draft Replace dollars with euro")
+            f.clock.advance(300)
+            f.voice.onDelta("currency", "s")
+            f.clock.advance(200)
+            check(f.text() == "This will cost 5000 dollars." && f.commits.isEmpty()) { f.text() }
+            f.pause(700)
+            check(f.text() == "This will cost 5000 euros." && f.commits.size == 1 && !f.micStopped) { f.text() }
+
+            f.speak(); f.voice.onDelta("delete", "Remove the last sentence")
+            f.pause(700)
+            check(f.text().isEmpty() && f.commits.size == 2 && f.voice.isActive) { f.text() }
+        })
+        scenario({ f ->
+            f.phrase(); f.finish("draft", "This will cost 5000 dollars.")
+            f.speak(); f.voice.onDelta("currency", "Replace dollars with euros")
+            f.clock.advance(600)
+            f.speak(); f.clock.advance()
+            check(f.commits.size == 2 && f.text() == "This will cost 5000 dollars.") { f.text() }
+            f.finish("currency", "Replace dollars with pounds.")
+            f.clock.advance(1_000)
+            check(f.text() == "This will cost 5000 pounds." && !f.micStopped) { f.text() }
+        })
+        scenario({ f ->
+            f.phrase(); f.finish("draft", "Keep this message.")
+            f.speak(); f.voice.onDelta("send", "Send it.")
+            f.pause(2_000)
+            check(f.sends == 0 && f.text() == "Keep this message." && !f.micStopped)
         })
         scenario({ f ->
             val draft = "This will cost five thousand dollars"

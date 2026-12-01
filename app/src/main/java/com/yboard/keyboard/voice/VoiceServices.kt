@@ -9,6 +9,7 @@ interface VoiceRecorder {
     fun start()
     fun stop()
     fun setCommandPause(frames: Int)
+    fun requestTurnEnd(stillCurrent: () -> Boolean)
 }
 
 interface VoiceConnection {

@@ -10,8 +10,8 @@ import java.io.ByteArrayOutputStream
  *
  * Words show up in the text field as you say them (underlined, like Gboard). Words that sound
  * like a command ("delete that", "question mark", "תמחק את זה") are NOT shown in the field; they
- * appear in the bar above the keys instead. Once a command is recognized, a pause can carry it out:
- * simple commands right away on the phone, anything trickier by the AI.
+ * appear in the bar above the keys instead. Complete draft edits can run from the stable live text.
+ * Other commands wait for the completed transcript.
  * Phrases are always applied in the order they were spoken.
  *
  * Yboard keeps its own copy of the text before the cursor while the mic is on (read once at the
@@ -92,7 +92,12 @@ class VoiceTyping(
         var retried = false
         var transcribing = false
         var watchdog = 0
+        @Volatile var liveEdit: LiveEdit? = null
         val shown: String get() = (final ?: text.toString()).trim()
+    }
+
+    private class LiveEdit(val transcript: String) {
+        var ready = false
     }
 
     private var toldLanguageSkipped = false
@@ -100,7 +105,8 @@ class VoiceTyping(
     private val phrases = LinkedHashMap<String, Phrase>()
     private val finishedIds = HashSet<String>()
     private var localIds = 0
-    private var commitIds = 0  // mic thread only
+    @Volatile private var commitIds = 0 // Written by the mic thread when it closes a turn.
+    private var attachedTurns = 0 // The number of those turns delivered to the controller.
     private var thinking: String? = null     // a phrase the AI is deciding about
     private var composing = ""               // what we show underlined in the field
     /** Our copy of the text before the cursor (without the underlined preview). */
@@ -231,9 +237,19 @@ class VoiceTyping(
 
     private fun phraseEnded(id: String, audio: ByteArray) {
         if (!isActive) return
+        attachedTurns++
         val p = phrases.values.firstOrNull { it.audio == null && !it.done } ?: newPhrase()
         p.audio = audio
         commitPhrases[id] = p
+        val edit = p.liveEdit
+        if (!phraseMode && edit?.ready == true) {
+            // Give a final transcript already in flight a chance to add or correct a word.
+            main.postDelayed({
+                if (isActive && !phraseMode && !p.done && p.liveEdit === edit) {
+                    completePhrase(p, edit.transcript)
+                }
+            }, LIVE_EDIT_FINAL_GRACE_MS)
+        }
         if (phraseMode) pump() else {
             val version = ++p.watchdog
             main.postDelayed({
@@ -272,26 +288,52 @@ class VoiceTyping(
         val p = phraseFor(itemId) ?: return
         if (firstWordsLogged.add(itemId)) Log.i(TAG, "first words arrived (still talking: ${mic.speaking})")
         p.text.append(delta)
-        // A delta from a turn we already committed must not affect the next mic phrase.
-        if (smartCommands && !p.done && p.audio == null && p === phrases.values.lastOrNull()) {
-            val shown = visiblePhrase(p)
+        if (smartCommands && !p.done && !p.retryFromRecording) {
+            val shown = VoiceEdits.attachPunctuation(visiblePhrase(p))
             val command = LocalCommands.trailingEdit(shown)?.second ?: shown
-            val quick = LocalCommands.quickEndFrames(command)
-            val frames = when {
-                quick > 0 -> quick
-                VoiceEdits.isIncompleteReplacement(command) -> maxOf(options.commandPauseFrames, INCOMPLETE_EDIT_PAUSE_FRAMES)
-                LocalCommands.trailingSend(shown) != null || LocalCommands.isTextEdit(command) ||
-                    VoiceEdits.looksLikeCommand(command) -> options.commandPauseFrames
-                else -> 0
+            val completeEdit = LocalCommands.isTextEdit(command) && !VoiceEdits.isIncompleteReplacement(command)
+            scheduleLiveEdit(p, shown.takeIf { completeEdit })
+            // A delta from a turn we already committed must not affect the next mic phrase.
+            if (p.audio == null && p === phrases.values.lastOrNull()) {
+                val quick = LocalCommands.quickEndFrames(command)
+                val frames = when {
+                    quick > 0 -> quick
+                    VoiceEdits.isIncompleteReplacement(command) -> maxOf(options.commandPauseFrames, INCOMPLETE_EDIT_PAUSE_FRAMES)
+                    LocalCommands.trailingSend(shown) != null || completeEdit ||
+                        VoiceEdits.looksLikeCommand(command) -> options.commandPauseFrames
+                    else -> 0
+                }
+                mic.setCommandPause(frames)
             }
-            mic.setCommandPause(frames)
         }
         showComposing()
+    }
+
+    /** Let the live text settle so a later word can still change what the command means. */
+    private fun scheduleLiveEdit(p: Phrase, transcript: String?) {
+        if (transcript == p.liveEdit?.transcript) return
+        val edit = transcript?.let(::LiveEdit)
+        p.liveEdit = edit
+        if (edit == null) return
+        main.postDelayed({
+            if (!isActive || phraseMode || p.done || p.transcribing || p.liveEdit !== edit ||
+                outsideVoiceLanguages(edit.transcript)) return@postDelayed
+            edit.ready = true
+            if (p.audio != null) {
+                completePhrase(p, edit.transcript)
+            } else if (p === phrases.values.lastOrNull()) {
+                // A natural pause may have already closed this turn on the mic thread.
+                val turn = attachedTurns
+                mic.requestTurnEnd { isActive && commitIds == turn && p.liveEdit === edit }
+            }
+        }, options.commandPauseFrames * 20L)
     }
 
     override fun onCompleted(itemId: String, transcript: String) {
         val p = phraseFor(itemId) ?: return
         if (p.done) return
+        if (transcript.isBlank() && p.liveEdit != null) return
+        p.liveEdit = null
         if (smartCommands && p.audio?.isNotEmpty() == true) {
             val heard = transcript.ifBlank { p.shown }
             val command = LocalCommands.trailingEdit(heard)?.second ?: heard
@@ -328,6 +370,7 @@ class VoiceTyping(
     }
 
     private fun completePhrase(p: Phrase, heard: String) {
+        p.liveEdit = null
         p.final = heard
         p.done = true
         pump()
@@ -395,6 +438,7 @@ class VoiceTyping(
 
     override fun onFailed(itemId: String?, message: String) {
         if (!isActive || phraseMode) return
+        if (itemId != null && (itemId in finishedIds || phrases.values.any { it.remoteId == itemId && it.done })) return
         Log.w(TAG, "live transcription error, recovering unfinished audio")
         useRecordings("Live transcription failed. Retrying with recorded phrases.")
     }
@@ -871,6 +915,7 @@ class VoiceTyping(
     companion object {
         private const val TAG = "YboardVoice"
         private const val MAX_TEXT = 1000
+        private const val LIVE_EDIT_FINAL_GRACE_MS = 250L
         private const val INCOMPLETE_EDIT_PAUSE_FRAMES = 50 // Give the speaker 1 s for the missing word.
         private const val SEND_FIRST_DELAY = 250L
         private const val SEND_RETRY_DELAY = 300L

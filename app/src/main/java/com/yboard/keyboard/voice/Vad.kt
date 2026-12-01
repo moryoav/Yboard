@@ -1,5 +1,6 @@
 package com.yboard.keyboard.voice
 
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.log10
 import kotlin.math.max
 import kotlin.math.sqrt
@@ -35,8 +36,15 @@ class Vad(
     private var turnFrames = 0
     private var idle = 0
     private val preroll = ArrayDeque<ShortArray>()
+    private val turnEndRequest = AtomicReference<(() -> Boolean)?>(null)
+
+    /** Close the current turn on the recording thread, before forwarding the next audio frame. */
+    fun requestTurnEnd(stillCurrent: () -> Boolean) {
+        turnEndRequest.set(stillCurrent)
+    }
 
     fun process(frame: ShortArray, sink: Sink) {
+        if (turnEndRequest.getAndSet(null)?.invoke() == true) finish(sink)
         val db = dbfs(frame)
         sink.level(((db + 58.0) / 40.0).coerceIn(0.0, 1.0).toFloat())
         val threshold = max(noiseDb + 11.0, -50.0)

@@ -69,6 +69,25 @@ class VoiceTest {
     }
 
     @Test
+    fun requestedTurnEndClosesBufferedAudioBeforeTheNextFrame() {
+        val vad = Vad(idleFrames = 0)
+        val counter = Counter()
+        repeat(30) { vad.process(voice(6000, it), counter) }
+        assertTrue(vad.inSpeech)
+        val forwarded = counter.audio
+
+        vad.requestTurnEnd { true }
+        vad.process(voice(6000, 30), counter)
+        assertEquals(1, counter.ends)
+        assertEquals(forwarded + 1, counter.audio)
+
+        vad.requestTurnEnd { false }
+        vad.process(voice(6000, 31), counter)
+        assertEquals(1, counter.ends)
+        assertEquals(forwarded + 2, counter.audio)
+    }
+
+    @Test
     fun lateCommandHintClosesAnOpenTurnDuringSilence() {
         val vad = Vad()
         val c = Counter()

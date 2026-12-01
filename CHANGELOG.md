@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.19.4
+
+- Applied complete spoken draft edits, including word replacements, while the microphone stays on.
+- Prevented late transcription results from applying the same live edit twice.
+
 ## 1.19.3
 
 - Fixed spoken word replacements getting stuck in the toolbar while waiting for the last word of the command.
