@@ -2,9 +2,12 @@ package com.yboard.keyboard
 
 import android.app.Instrumentation
 import android.content.Context
+import android.content.Intent
+import android.graphics.Rect
 import android.os.SystemClock
 import android.text.InputType
 import android.view.MotionEvent
+import android.view.accessibility.AccessibilityNodeInfo
 import android.view.inputmethod.EditorInfo
 import com.yboard.keyboard.ime.TypingDiagnostics
 import com.yboard.keyboard.ime.YboardIME
@@ -18,6 +21,7 @@ import com.yboard.keyboard.text.Pt
 import com.yboard.keyboard.text.SentenceContext
 import com.yboard.keyboard.text.Suggester
 import com.yboard.keyboard.text.UserWords
+import com.yboard.keyboard.ui.MainActivity
 import java.io.File
 import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
@@ -278,7 +282,7 @@ internal class PredictionImeChecks(private val instrumentation: Instrumentation)
         }
         try {
             onMain { Prefs.update { it.copy(language = "en", english = true, hebrew = true,
-                suggestions = true, nextWords = false, autoCaps = false, learnWords = false) } }
+                suggestions = true, nextWords = false, autoCaps = false, learnWords = false, sendHelperPrompt = false) } }
             launch(prefix)
             report.put("modelReady", QwenModel.selectedState.ready)
             typeLetters(prefix, "coompleti")
@@ -307,6 +311,8 @@ internal class PredictionImeChecks(private val instrumentation: Instrumentation)
             onMain { ime.onSuggestion(slots().indexOf(expected)) }
             await("correction preserves surrounding draft") { draft() == sentence.replace(typo, expected) }
 
+            checkComposeWordReplacement()
+
             onMain { Prefs.update { it.copy(language = "he") } }
             launch("שלומ")
             await("Hebrew correction") { "שלום" in slots() }
@@ -315,9 +321,47 @@ internal class PredictionImeChecks(private val instrumentation: Instrumentation)
 
             launch("שלומ", options = EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING)
             onMain { check(slots().isEmpty()) }
-            report.put("passed", "typing, earlier word end and inside, preserved punctuation, Hebrew and private editor")
+            report.put("passed", "typing, earlier word end and inside, preserved punctuation, Compose replacement, Hebrew and private editor")
             return report.toString()
         } finally { onMain { Prefs.update { saved } } }
+    }
+
+    private fun checkComposeWordReplacement() {
+        val activity = instrumentation.startActivitySync(
+            Intent(instrumentation.targetContext, MainActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK),
+        )
+        try {
+            val automation = instrumentation.uiAutomation
+            automation.waitForIdle(250, 5_000)
+            fun findPrompt(node: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+                if (node.text?.toString() == "Tap here to try Yboard…") return node
+                return (0 until node.childCount).firstNotNullOfOrNull { node.getChild(it)?.let(::findPrompt) }
+            }
+            val prompt = automation.rootInActiveWindow?.let(::findPrompt)
+                ?: error("Could not find Yboard's Compose test field")
+            val bounds = Rect().apply { prompt.getBoundsInScreen(this) }
+            val downTime = SystemClock.uptimeMillis()
+            for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+                val event = MotionEvent.obtain(downTime, SystemClock.uptimeMillis(), action,
+                    bounds.exactCenterX(), bounds.exactCenterY(), 0)
+                try { instrumentation.sendPointerSync(event) } finally { event.recycle() }
+            }
+            await("Compose editor connected") {
+                ime.currentInputEditorInfo?.packageName == instrumentation.targetContext.packageName && ime.isInputViewShown
+            }
+
+            val sentence = "I saw 'teh', then left."
+            onMain { ime.onText(sentence) }
+            await("typed in Compose") { text() == sentence }
+            val caret = sentence.indexOf("teh") + 1
+            onMain { ime.currentInputConnection.setSelection(caret, caret) }
+            await("Compose correction offered") { text() == sentence.take(caret) && "the" in slots() }
+            onMain { ime.onSuggestion(slots().indexOf("the")) }
+            await("Compose word replaced and caret after correction", timeoutMs = 5_000) {
+                text() == "I saw 'the" && draft() == "I saw 'the', then left."
+            }
+        } finally { onMain { activity.finish() } }
     }
 
     private fun checkPersonalCompletions(): Boolean {

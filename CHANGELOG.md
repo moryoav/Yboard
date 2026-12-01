@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.19.1
+
+- Fixed corrections and alternate suggestions sometimes leaving the tapped word unchanged.
+
 ## 1.19.0
 
 - Added spelling corrections to the suggestion strip while typing, including for unfinished words in English and Hebrew.

@@ -1499,18 +1499,15 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
             return
         }
 
+        // Some editors defer selection changes until the batch ends. Edit around the validated caret.
         connection.beginBatchEdit()
-        try {
-            if (connection.setSelection(target.start, target.end)) {
-                if (connection.getSelectedText(0)?.toString() == target.span.word && connection.commitText(word, 1)) {
-                    learnReplacement(target, word)
-                } else {
-                    connection.setSelection(target.cursor, target.cursor)
-                }
-            }
+        val committed = try {
+            connection.finishComposingText() &&
+                connection.deleteSurroundingText(target.span.left, target.span.right) && connection.commitText(word, 1)
         } finally {
             connection.endBatchEdit()
         }
+        if (committed) learnReplacement(target, word)
     }
 
     private fun learnReplacement(target: Replacement, word: String) {
