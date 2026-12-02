@@ -22,7 +22,8 @@ data class UpdateRelease(
 
     companion object {
         const val REPOSITORY = "moryoav/Yboard"
-        const val RELEASES_URL = "https://github.com/$REPOSITORY/releases"
+        const val REPOSITORY_URL = "https://github.com/$REPOSITORY"
+        const val RELEASES_URL = "$REPOSITORY_URL/releases"
         const val LATEST_API = "https://api.github.com/repos/$REPOSITORY/releases/latest"
         const val APP_ID = "com.yboard.keyboard"
         const val MAX_APK_BYTES = 64L * 1024 * 1024

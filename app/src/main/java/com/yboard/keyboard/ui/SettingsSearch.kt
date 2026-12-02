@@ -135,6 +135,7 @@ object SettingsIndex {
         // About
         SettingEntry("About Yboard", Screen.ABOUT, "About", "version privacy credits", null),
         SettingEntry(SHARE_YBOARD, Screen.ABOUT, "About", "send download link apk install"),
+        SettingEntry(GITHUB_REPOSITORY, Screen.ABOUT, "About", "source code project"),
         SettingEntry("Check for updates", Screen.ABOUT, "About › Updates", "update upgrade apk github release install version", "Updates"),
     )
 

@@ -1,7 +1,12 @@
 package com.yboard.keyboard.ui
 
+import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.net.Uri
 import android.widget.Toast
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.AlertDialog
@@ -33,9 +38,11 @@ import androidx.compose.ui.unit.dp
 import com.yboard.keyboard.settings.OneHanded
 import com.yboard.keyboard.settings.Prefs
 import com.yboard.keyboard.settings.YboardSettings
+import com.yboard.keyboard.update.UpdateRelease
 import kotlin.math.roundToInt
 
 internal const val SHARE_YBOARD = "Share Yboard"
+internal const val GITHUB_REPOSITORY = "GitHub repository"
 private const val YBOARD_DOWNLOAD_URL = "https://yboard.yoavmor.com/Yboard.apk"
 
 @Composable
@@ -217,6 +224,7 @@ fun LanguagesScreen(settings: YboardSettings, onBack: () -> Unit) {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun AboutScreen(onBack: () -> Unit, updateCheckRequested: Boolean, onUpdateCheckHandled: () -> Unit) {
     val context = LocalContext.current
@@ -233,15 +241,30 @@ fun AboutScreen(onBack: () -> Unit, updateCheckRequested: Boolean, onUpdateCheck
             Text("Yboard", style = MaterialTheme.typography.headlineMedium)
             Text("Version $version", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Spacer(Modifier.height(12.dp))
-            OutlinedButton(
-                modifier = Modifier.searchTarget(SHARE_YBOARD),
-                onClick = {
-                    val share = Intent(Intent.ACTION_SEND)
-                        .setType("text/plain")
-                        .putExtra(Intent.EXTRA_TEXT, YBOARD_DOWNLOAD_URL)
-                    context.startActivity(Intent.createChooser(share, null))
-                },
-            ) { Text(SHARE_YBOARD) }
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+            ) {
+                OutlinedButton(
+                    modifier = Modifier.searchTarget(SHARE_YBOARD),
+                    onClick = {
+                        val share = Intent(Intent.ACTION_SEND)
+                            .setType("text/plain")
+                            .putExtra(Intent.EXTRA_TEXT, YBOARD_DOWNLOAD_URL)
+                        context.startActivity(Intent.createChooser(share, null))
+                    },
+                ) { Text(SHARE_YBOARD) }
+                TextButton(
+                    modifier = Modifier.searchTarget(GITHUB_REPOSITORY),
+                    onClick = {
+                        try {
+                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(UpdateRelease.REPOSITORY_URL)))
+                        } catch (_: ActivityNotFoundException) {
+                            Toast.makeText(context, "No browser is available to open GitHub.", Toast.LENGTH_SHORT).show()
+                        }
+                    },
+                ) { Text(GITHUB_REPOSITORY) }
+            }
         }
         UpdatesSection(updateCheckRequested, onUpdateCheckHandled)
         Section("Privacy") {

@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.21.1
+
+- Added a link to the Yboard GitHub repository under About.
+
 ## 1.21.0
 
 - Added Share Yboard under About. The shared link always points to the latest stable Android APK.
