@@ -2,7 +2,7 @@
 
 A clean, customizable Android keyboard for English and Hebrew, styled after Gboard.
 
-**Install:** download the APK from [GitHub Releases](https://github.com/moryoav/Yboard/releases/latest), open it, allow installation when Android asks, then open Yboard and follow the setup steps.
+**Install:** [download the Yboard APK](https://yboard.yoavmor.com/Yboard.apk), open it, allow installation when Android asks, then open Yboard and follow the setup steps. To send the same link to someone, open Yboard → About → Share Yboard.
 
 **Updates:** open Yboard → About → Check for updates. When a newer release is available, tap Download and install. Android asks you to allow updates from Yboard the first time and confirm each installation. Settings, learned words and the saved OpenAI key are retained. Wireless debugging is not needed.
 
@@ -84,6 +84,8 @@ For updates on the owner's phone, set `yboard.signingStore` in the ignored `loca
 The script runs the logic tests, builds the release APK, checks the original signing certificate, confirms local and remote source agree, and publishes a tag, APK and `update.json` to GitHub Releases. Names containing a suffix such as `-rc.1` become prereleases and are not offered by the app. `-SkipBuild` can publish an already tested APK after verifying its version and signature.
 
 Every distributed APK belongs in a GitHub Release. APKs, local agent instructions, local settings, credentials and signing files are excluded from source history. The GitHub test workflow runs without signing keys or API keys. Publishing from another trusted machine requires the original signing key; the repository does not store or transfer it.
+
+The public download link uses the Cloudflare Worker in `cloudflare/` to redirect to the APK named in the latest stable release's `update.json`. Releases update the link automatically. Deploy Worker changes with `npx wrangler deploy --config cloudflare/wrangler.toml` from the repository root.
 
 The app checks stable public releases without GitHub credentials, compares Android version codes, verifies the APK checksum, package, version and signing certificate, and hands installation to Android. Update checks send no keyboard text, typing history or OpenAI key.
 

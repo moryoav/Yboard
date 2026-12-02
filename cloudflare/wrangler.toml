@@ -1,0 +1,9 @@
+name = "yboard-download"
+main = "download.mjs"
+compatibility_date = "2026-12-02"
+workers_dev = false
+preview_urls = false
+
+[[routes]]
+pattern = "yboard.yoavmor.com"
+custom_domain = true

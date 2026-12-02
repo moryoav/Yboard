@@ -1,5 +1,6 @@
 package com.yboard.keyboard.ui
 
+import android.content.Intent
 import android.widget.Toast
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.size
@@ -33,6 +34,9 @@ import com.yboard.keyboard.settings.OneHanded
 import com.yboard.keyboard.settings.Prefs
 import com.yboard.keyboard.settings.YboardSettings
 import kotlin.math.roundToInt
+
+internal const val SHARE_YBOARD = "Share Yboard"
+private const val YBOARD_DOWNLOAD_URL = "https://yboard.yoavmor.com/Yboard.apk"
 
 @Composable
 fun LayoutScreen(settings: YboardSettings, onBack: () -> Unit, onToolbar: () -> Unit) {
@@ -228,6 +232,16 @@ fun AboutScreen(onBack: () -> Unit, updateCheckRequested: Boolean, onUpdateCheck
             Spacer(Modifier.height(16.dp))
             Text("Yboard", style = MaterialTheme.typography.headlineMedium)
             Text("Version $version", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Spacer(Modifier.height(12.dp))
+            OutlinedButton(
+                modifier = Modifier.searchTarget(SHARE_YBOARD),
+                onClick = {
+                    val share = Intent(Intent.ACTION_SEND)
+                        .setType("text/plain")
+                        .putExtra(Intent.EXTRA_TEXT, YBOARD_DOWNLOAD_URL)
+                    context.startActivity(Intent.createChooser(share, null))
+                },
+            ) { Text(SHARE_YBOARD) }
         }
         UpdatesSection(updateCheckRequested, onUpdateCheckHandled)
         Section("Privacy") {

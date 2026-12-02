@@ -7,6 +7,7 @@ local.properties
 *.iml
 .cxx/
 .externalNativeBuild/
+.wrangler/
 
 # Keep device captures, logs, and investigation artifacts outside the project.
 /artifacts/

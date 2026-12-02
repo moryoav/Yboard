@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.21.0
+
+- Added Share Yboard under About. The shared link always points to the latest stable Android APK.
+
 ## 1.20.0
 
 - Transcribed the complete audio after tapping Stop and reviewed the draft with GPT-6 Luna High. Spoken edits, including replacements and punctuation changes, are applied in one update.
