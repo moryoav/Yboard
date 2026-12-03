@@ -3,5 +3,7 @@
     <string name="app_name">Yboard</string>
     <item name="action_paste_clipboard" type="id" />
     <item name="action_voice_input" type="id" />
+    <item name="action_cancel_recording" type="id" />
     <string name="paste_clipboard_text">Paste clipboard text</string>
+    <string name="cancel_recording">Cancel recording</string>
 </resources>

@@ -1,14 +1,20 @@
 package com.yboard.keyboard
 
 import android.content.Context
+import android.os.SystemClock
 import android.text.InputType
+import android.view.MotionEvent
+import android.view.View
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputConnectionWrapper
 import android.widget.EditText
+import com.yboard.keyboard.keyboard.ToolbarView
 import com.yboard.keyboard.settings.AiFeature
 import com.yboard.keyboard.settings.AiModel
 import com.yboard.keyboard.settings.AiModels
+import com.yboard.keyboard.settings.ToolbarShortcut
+import com.yboard.keyboard.settings.YboardSettings
 import com.yboard.keyboard.voice.MicStream
 import com.yboard.keyboard.voice.OpenAi
 import com.yboard.keyboard.voice.VoiceDispatcher
@@ -176,6 +182,48 @@ internal object VoiceRegression {
             check(session.applied == listOf(session.revised))
             check(session.transcriptions == 1 && session.reviews == 1)
             check(editor.text.toString() == session.revised && editor.selectionStart == session.revised.length)
+        }
+        scenario("Recording toolbar cancels by touch or accessibility and discards late audio") {
+            for (useAccessibility in listOf(false, true)) {
+                val initial = "Keep this."
+                val editor = editor(context, initial, 4)
+                val session = Session(editorConnection(editor))
+                val settings = YboardSettings()
+                val toolbar = ToolbarView(context).apply {
+                    applySettings(settings.copy(toolbarShortcuts =
+                        settings.toolbarShortcuts.withVisibility(ToolbarShortcut.MENU, false)))
+                    val width = (resources.displayMetrics.density * 320).toInt()
+                    measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY), 0)
+                    layout(0, 0, measuredWidth, measuredHeight)
+                }
+                toolbar.listener = object : ToolbarView.Listener {
+                    override fun onToolbar(action: ToolbarShortcut) = error("Unexpected shortcut: $action")
+                    override fun onCancelRecording() = session.voice.end()
+                }
+                val cancel = R.id.action_cancel_recording
+                check(!toolbar.performAccessibilityAction(cancel, null))
+                session.voice.start()
+                toolbar.setVoice("Recording", 0f, true)
+                check(toolbar.createAccessibilityNodeInfo().actionList.any { it.id == cancel && it.label == "Cancel recording" })
+                if (useAccessibility) {
+                    check(toolbar.performAccessibilityAction(cancel, null))
+                } else {
+                    val time = SystemClock.uptimeMillis()
+                    val x = 24 * context.resources.displayMetrics.density
+                    for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+                        val event = MotionEvent.obtain(time, time, action, x, toolbar.height / 2f, 0)
+                        try { check(toolbar.dispatchTouchEvent(event)) } finally { event.recycle() }
+                    }
+                }
+                check(session.stopped && !session.voice.isActive)
+                session.deliverRecording()
+                session.microphone.onRecordingError("Late recorder error")
+                session.main.drain()
+                session.worker.drain()
+                check(session.transcriptions == 0 && session.reviews == 0)
+                check(session.stages == listOf("Recording", null) && session.errors.isEmpty())
+                check(editor.text.toString() == initial && editor.selectionStart == 4)
+            }
         }
         scenario("Review sees both sides of a selection and the custom model") {
             val editor = editor(context, "Bring milk for tomorrow.", 10, 6)

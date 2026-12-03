@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.21.2
+
+- Replaced the Settings shortcut during voice recording with an X that discards the audio without sending it for transcription.
+
 ## 1.21.1
 
 - Added a link to the Yboard GitHub repository under About.

@@ -39,6 +39,7 @@ class ToolbarView(context: Context) : View(context) {
 
     interface Listener {
         fun onToolbar(action: ToolbarShortcut)
+        fun onCancelRecording() {}
         fun onSuggestion(index: Int) {}
         fun onSuggestionLongPress(index: Int) {}
         fun onClipboardSuggestion() {}
@@ -190,17 +191,19 @@ class ToolbarView(context: Context) : View(context) {
     private var laidOutWidth = -1
     private var laidOutShortcuts = emptyList<ToolbarShortcut>()
     private var laidOutVoice = false
+    private var laidOutRecording = false
     private var laidOutSuggestions = false
 
     /** The same slots drive drawing and hit testing. A null shortcut holds text. */
     private fun updateSlots() {
         val suggest = showingSuggestions
         if (laidOutWidth == width && laidOutShortcuts == shortcuts &&
-            laidOutVoice == voiceOn && laidOutSuggestions == suggest
+            laidOutVoice == voiceOn && laidOutRecording == voiceRecording && laidOutSuggestions == suggest
         ) return
         laidOutWidth = width
         laidOutShortcuts = shortcuts
         laidOutVoice = voiceOn
+        laidOutRecording = voiceRecording
         laidOutSuggestions = suggest
 
         if (!voiceOn && !suggest) {
@@ -213,7 +216,8 @@ class ToolbarView(context: Context) : View(context) {
         }
 
         val items = if (voiceOn) buildList {
-            if (MENU in shortcuts) add(MENU)
+            // The left slot becomes Cancel even if the Settings shortcut is hidden.
+            if (voiceRecording || MENU in shortcuts) add(MENU)
             add(null)
             add(MIC)
         } else buildList {
@@ -232,10 +236,12 @@ class ToolbarView(context: Context) : View(context) {
         } else 1f
         val freeWidth = width - reserved * fixedScale
         val ordinaryWidth = freeWidth / flexibleCount
-        val textWidth = freeWidth - if (MENU in items) ordinaryWidth else 0f
+        val menuWidth = if (voiceRecording) ordinaryWidth.coerceAtLeast(dp(48f)).coerceAtMost(freeWidth) else ordinaryWidth
+        val textWidth = freeWidth - if (MENU in items) menuWidth else 0f
         var left = 0f
         slots = items.map { shortcut ->
             val slotWidth = when (shortcut) {
+                MENU -> menuWidth
                 MIC -> dp(54f) * fixedScale
                 STICKER -> dp(46f) * fixedScale
                 null -> textWidth
@@ -290,6 +296,11 @@ class ToolbarView(context: Context) : View(context) {
                 R.id.action_voice_input, if (voiceRecording) "Stop recording" else "Start voice recording",
             ))
         }
+        if (listener != null && voiceRecording) {
+            info.addAction(AccessibilityNodeInfo.AccessibilityAction(
+                R.id.action_cancel_recording, context.getString(R.string.cancel_recording),
+            ))
+        }
         if (listener != null && showsSticker()) {
             info.addAction(AccessibilityNodeInfo.AccessibilityAction(R.id.action_create_sticker, "Create sticker from message"))
         }
@@ -299,6 +310,12 @@ class ToolbarView(context: Context) : View(context) {
     }
 
     override fun performAccessibilityAction(action: Int, arguments: Bundle?): Boolean {
+        if (action == R.id.action_cancel_recording && voiceRecording) {
+            listener?.let {
+                it.onCancelRecording()
+                return true
+            }
+        }
         if (action == R.id.action_voice_input && showsVoiceAction()) {
             listener?.let {
                 it.onToolbar(MIC)
@@ -329,6 +346,8 @@ class ToolbarView(context: Context) : View(context) {
         updateSlots()
         return (!voiceOn || voiceRecording) && slots.any { it.shortcut == MIC }
     }
+
+    private fun cancelsRecording(shortcut: ToolbarShortcut) = voiceRecording && shortcut == MENU
 
     private fun drawVoiceStatus(canvas: Canvas, status: String, slot: Slot, cy: Float) {
         val cx = width / 2f
@@ -428,8 +447,9 @@ class ToolbarView(context: Context) : View(context) {
             paint.color = ThemeRender.withAlpha(t.textColor, 0.12f)
             canvas.drawCircle(cx, cy, radius, paint)
         }
-        val size = min(iconSize(shortcut.icon), slot.width)
-        drawIcon(canvas, shortcut.icon, cx, cy, size, ThemeRender.withAlpha(t.textColor, if (isActive) 1f else 0.92f))
+        val icon = if (cancelsRecording(shortcut)) R.drawable.ic_close else shortcut.icon
+        val size = min(iconSize(icon), slot.width)
+        drawIcon(canvas, icon, cx, cy, size, ThemeRender.withAlpha(t.textColor, if (isActive) 1f else 0.92f))
     }
 
     /** Strip text size; a bit smaller when long chips (like email endings) wouldn't fit. */
@@ -559,7 +579,9 @@ class ToolbarView(context: Context) : View(context) {
                     }
                 } else {
                     val a = actionAt(event.x)
-                    if (a != null && a == p) listener?.onToolbar(a)
+                    if (a != null && a == p) {
+                        if (cancelsRecording(a)) listener?.onCancelRecording() else listener?.onToolbar(a)
+                    }
                 }
             }
             MotionEvent.ACTION_CANCEL -> {

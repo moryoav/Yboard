@@ -2050,6 +2050,8 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
 
     // ------------------------------------------------------- AI voice typing
 
+    override fun onCancelRecording() = endVoice()
+
     private fun endVoice() {
         voice?.end()
         voice = null
