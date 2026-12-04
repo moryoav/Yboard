@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.21.3
+
+- Fixed missing word completions like `animatio` → `animation` by offering matches from the built-in dictionary when the prediction model has no completion.
+
 ## 1.21.2
 
 - Replaced the Settings shortcut during voice recording with an X that discards the audio without sending it for transcription.

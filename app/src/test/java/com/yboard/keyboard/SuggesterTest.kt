@@ -88,6 +88,17 @@ class SuggesterTest {
     }
 
     @Test
+    fun dictionaryExtendsUnfinishedWordsWithoutModelCandidates() {
+        val s = english()
+        assertEquals(listOf("animation", "animations"), s.dictionaryCompletions("animatio"))
+        assertEquals("Animation", s.dictionaryCompletions("Animatio").first())
+        assertEquals("ANIMATION", s.dictionaryCompletions("ANIMATIO").first())
+        assertEquals(listOf("animations"), s.dictionaryCompletions("animation"))
+        assertTrue(s.dictionaryCompletions("").isEmpty())
+        assertTrue("אנימציה" in hebrew().dictionaryCompletions("אנימצי"))
+    }
+
+    @Test
     fun offersCorrectionsWhileTyping() {
         val s = english()
         val partial = s.corrections("coompleti", allowCompletion = true)

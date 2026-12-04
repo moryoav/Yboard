@@ -46,6 +46,16 @@ class Suggester(
         return recent.getOrPut(typed to limit) { compute(typed, limit) }
     }
 
+    /** Extends a typed prefix using the bundled dictionary when the model has no extension. */
+    fun dictionaryCompletions(typed: String, limit: Int = 3): List<String> {
+        val norm = Dictionary.normalize(typed)
+        if (norm.length !in 3..32) return emptyList()
+        return dict?.completions(norm, limit + 1).orEmpty()
+            .filterNot { it.word.equals(typed, ignoreCase = true) }
+            .take(limit)
+            .map { applyCase(typed, it.word) }
+    }
+
     /** Looks up single edits of a whole word or of the part that has been typed so far. */
     fun corrections(typed: String, allowCompletion: Boolean, limit: Int = 3): List<String> {
         val dictionary = dict ?: return emptyList()

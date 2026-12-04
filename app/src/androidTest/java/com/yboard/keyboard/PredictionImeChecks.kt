@@ -346,6 +346,13 @@ internal class PredictionImeChecks(private val instrumentation: Instrumentation)
         try {
             onMain { Prefs.update { it.copy(language = "en", english = true, hebrew = true,
                 suggestions = true, nextWords = false, autoCaps = false, learnWords = false) } }
+            val completionContext = "Let’s add another "
+            launch(completionContext)
+            typeLetters(completionContext, "animatio")
+            await("completion for animatio") { "animation" in slots() }
+            onMain { ime.onSuggestion(slots().indexOf("animation")) }
+            await("accepted dictionary completion") { draft() == "${completionContext}animation " }
+
             launch(prefix)
             report.put("modelReady", QwenModel.selectedState.ready)
             typeLetters(prefix, "coompleti")
@@ -384,7 +391,7 @@ internal class PredictionImeChecks(private val instrumentation: Instrumentation)
 
             launch("שלומ", options = EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING)
             onMain { check(slots().isEmpty()) }
-            report.put("passed", "typing, earlier word end and inside, preserved punctuation, Compose replacement, Hebrew and private editor")
+            report.put("passed", "prefix completion, typing, earlier word end and inside, preserved punctuation, Compose replacement, Hebrew and private editor")
             return report.toString()
         } finally { onMain { Prefs.update { saved } } }
     }

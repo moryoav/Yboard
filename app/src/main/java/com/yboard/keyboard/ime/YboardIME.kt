@@ -723,20 +723,21 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
         traceStrip("status", listOf("", text, ""), -1)
     }
 
-    private fun renderLocal(input: SentenceContext.Input): Boolean {
-        val completions = localCompletions(input)
-        val corrections = typingCorrections(input.prefix, input.before)
+    private fun renderLocal(input: SentenceContext.Input) =
+        renderTypingSuggestions(input.prefix, input.before, localCompletions(input))
+
+    private fun renderTypingSuggestions(prefix: String, before: String, modelWords: List<String> = emptyList()): Boolean {
+        val suggester = if (prefix.isNotEmpty() && before.getOrNull(before.length - prefix.length - 1)?.isDigit() != true)
+            spellingSuggester(MyWords.languageOf(prefix)) else null
+        val completions = if (modelWords.any { it.length > prefix.length }) modelWords
+            else suggester?.dictionaryCompletions(prefix).orEmpty().ifEmpty { modelWords }
+        val corrections = suggester?.corrections(prefix, allowCompletion = true).orEmpty()
         if (corrections.isNotEmpty()) {
             val words = (corrections.take(1) + completions.take(1) + corrections.drop(1) + completions.drop(1))
                 .distinctBy(Dictionary::normalize)
-            return renderTypingStrip(input.prefix, words, "spelling")
+            return renderTypingStrip(prefix, words, "spelling")
         }
-        return renderTypingStrip(input.prefix, completions, if (input.prefix.isEmpty()) "next_word" else "completion")
-    }
-
-    private fun typingCorrections(prefix: String, before: String): List<String> {
-        if (prefix.isEmpty() || before.getOrNull(before.length - prefix.length - 1)?.isDigit() == true) return emptyList()
-        return spellingSuggester(MyWords.languageOf(prefix))?.corrections(prefix, allowCompletion = true).orEmpty()
+        return renderTypingStrip(prefix, completions, if (prefix.isEmpty()) "next_word" else "completion")
     }
 
     private fun renderTypingStrip(prefix: String, words: List<String>, source: String): Boolean {
@@ -767,7 +768,8 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
         val requested = qwenRequested
         if (requested?.sameWord(input) == true && input.prefix.startsWith(requested.prefix, true)) return
         val prior = qwenInput
-        if (prior?.sameWord(input) == true && input.prefix.startsWith(prior.prefix, true) && localCompletions(input).isNotEmpty()) return
+        if (prior?.sameWord(input) == true && input.prefix.startsWith(prior.prefix, true) &&
+            localCompletions(input).any { it.length > input.prefix.length }) return
         if (prior == input) return
         if (failedInput == input && SystemClock.elapsedRealtime() < retryAfter) return
         cancelAiPredictions()
@@ -795,10 +797,9 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
                     qwenInput = input
                     qwenWords = output.candidates
                     PredictionStats.time("qwen", output.elapsedMs)
-                    if (!renderLocal(now)) {
-                        if (now.prefix != input.prefix) requestLocal(now)
-                        else showModelNote("No prediction")
-                    }
+                    val rendered = renderLocal(now)
+                    if (now.prefix != input.prefix) requestLocal(now)
+                    else if (!rendered) showModelNote("No prediction")
                 }.onFailure {
                     failedInput = now
                     retryAfter = SystemClock.elapsedRealtime() + 3000
@@ -888,8 +889,7 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
             val before = suggestionText.orEmpty()
             if (before.isBlank() || selEnd < 0) { clearStrip(); return }
             val prefix = PredictionContext.prefix(before)
-            val corrections = typingCorrections(prefix, before)
-            if (!renderTypingStrip(prefix, corrections, "spelling")) showModelNote("Sentence too long")
+            if (!renderTypingSuggestions(prefix, before)) showModelNote("Sentence too long")
             return
         }
         if (input.context.isBlank() && input.prefix.isEmpty()) { cancelAiPredictions(); clearStrip(); return }

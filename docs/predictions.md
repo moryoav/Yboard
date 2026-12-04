@@ -9,13 +9,14 @@ the device. Every download is verified by size and SHA-256.
 
 Use **Remove** next to a downloaded model to free its storage. If you remove
 the active model, Yboard switches to another installed model when available.
-After removing the last model, download a model to resume predictions and glide
+After removing the last model, download a model to resume contextual predictions and glide
 typing. Removed models can be downloaded again from the same screen.
 
-While typing, the strip can offer spelling corrections alongside the selected model's
-completions. The built-in English and Hebrew dictionaries handle extra, missing, swapped,
-and mistyped letters, including in unfinished words. These corrections work without a
-downloaded model. Tap a correction to apply it. Press space to keep the spelling you typed.
+While typing, the built-in English and Hebrew dictionaries can complete a prefix of
+3 to 32 characters when the selected model has no matching extension. They also
+offer spelling corrections for extra, missing, swapped, and mistyped letters in
+unfinished words. Both work without a downloaded model. Tap a suggestion to apply it.
+Press space to keep the spelling you typed.
 Explicit text shortcuts and email helper buttons remain available.
 With **Learn my words** enabled, Yboard gives frequently used words a small,
 capped boost among the model's typed-prefix completions and plausible glide
@@ -58,7 +59,7 @@ replacement edits only the target word and preserves surrounding text.
 
 Password, private-learning, number, phone and incompatible editor fields do not feed
 prediction inference. Context is cleared when the input session ends. A missing model
-or inference error shows a status for typing predictions and glide ranking. Keyboard text
+or inference error shows a status when the strip has no suggestions. Keyboard text
 and predictions are not logged or persisted by the model engine.
 
 ## Model provenance and reproduction
