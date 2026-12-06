@@ -48,6 +48,15 @@ internal class PredictionImeChecks(private val instrumentation: Instrumentation)
     private fun pendingSwipes() = (field("pendingSwipes").get(ime) as Collection<*>).size
     private fun text() = ime.currentInputConnection?.getTextBeforeCursor(SentenceContext.READ_LIMIT, 0)?.toString().orEmpty()
     private fun draft() = text() + ime.currentInputConnection.getTextAfterCursor(SentenceContext.READ_LIMIT, 0)?.toString().orEmpty()
+    private fun tapToolbar(x: Float) {
+        val toolbar = root().toolbar
+        val downTime = SystemClock.uptimeMillis()
+        for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+            val event = MotionEvent.obtain(downTime, SystemClock.uptimeMillis(), action, x, toolbar.height / 2f, 0)
+            try { check(toolbar.dispatchTouchEvent(event)) } finally { event.recycle() }
+        }
+    }
+
     private fun touchGlide(word: String, beforeLift: () -> Unit = {}) {
         val keyboard = keyboard()
         val method = KeyboardView::class.java.getDeclaredMethod("keyCenters").apply { isAccessible = true }
@@ -120,19 +129,41 @@ internal class PredictionImeChecks(private val instrumentation: Instrumentation)
                     override fun onToolbar(action: ToolbarShortcut) { tapped = action }
                 }
                 try {
-                    val x = toolbar.width * (mic + 0.5f) / tools.size
-                    val y = toolbar.height / 2f
-                    for (touch in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
-                        val time = SystemClock.uptimeMillis()
-                        val event = MotionEvent.obtain(time, time, touch, x, y, 0)
-                        try { check(toolbar.dispatchTouchEvent(event)) } finally { event.recycle() }
-                    }
+                    tapToolbar(toolbar.width * (mic + 0.5f) / tools.size)
                     check(tapped == ToolbarShortcut.MIC) { "Microphone tap did not reach the shortcut" }
                 } finally { toolbar.listener = listener }
             }
             val word = "coompleti"
             onMain { word.forEach { ime.onKey(KeyDef(KeyType.CHAR, it.toString())) } }
-            await("typing suggestions for the draft") { text() == word && "completion" in slots() }
+            await("typing suggestions for the draft") {
+                text() == word && "completion" in slots() && root().toolbar.showingSuggestions
+            }
+            onMain {
+                val toolbar = root().toolbar
+                tapToolbar(24f * toolbar.resources.displayMetrics.density)
+                check(!toolbar.showingSuggestions && draft() == word) { "Grid tap did not reveal shortcuts" }
+                "on".forEach { ime.onKey(KeyDef(KeyType.CHAR, it.toString())) }
+            }
+            await("shortcuts stay visible after typing") { draft() == word + "on" && !root().toolbar.showingSuggestions }
+            onMain {
+                val toolbar = root().toolbar
+                val tools = root().settings.toolbarShortcuts.visible
+                val switchWidth = 48f * toolbar.resources.displayMetrics.density
+                tapToolbar(switchWidth + (toolbar.width - switchWidth) * (tools.indexOf(ToolbarShortcut.EDIT) + 0.5f) / tools.size)
+                check(toolbar.active == ToolbarShortcut.EDIT) { "Text editing shortcut did not open" }
+                tapToolbar(switchWidth / 2f)
+                check(toolbar.active == null && toolbar.showingSuggestions && draft() == word + "on") {
+                    "Chevron tap did not return to suggestions for the current draft"
+                }
+                check(toolbar.performAccessibilityAction(R.id.action_switch_toolbar, null) && !toolbar.showingSuggestions)
+            }
+
+            launch("", multiline or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES)
+            onMain {
+                check(!root().toolbar.showingSuggestions)
+                word.forEach { ime.onKey(KeyDef(KeyType.CHAR, it.toString())) }
+            }
+            await("suggestions return in a new editor") { draft() == word && root().toolbar.showingSuggestions }
             onMain { repeat(word.length) { ime.onKey(KeyDef(KeyType.BACKSPACE)) } }
             await("toolbar after deleting the draft") { text().isEmpty() && !root().toolbar.showingSuggestions }
             onMain { VoiceRegression.checkComposer(ime.currentInputConnection) }
@@ -150,7 +181,7 @@ internal class PredictionImeChecks(private val instrumentation: Instrumentation)
                     check(ime.onCreateInlineSuggestionsRequest(Bundle()) != null) { "Password field lost inline autofill" }
                 }
             }
-            return "Composer shortcuts and mic tap, typing suggestions, remote-editor voice edits, and password/code autofill passed"
+            return "Composer shortcuts, toolbar switching while typing, editor reset, mic tap, voice edits, and password/code autofill passed"
         } finally { onMain { Prefs.update { saved } } }
     }
 

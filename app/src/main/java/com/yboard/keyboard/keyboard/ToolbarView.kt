@@ -60,6 +60,7 @@ class ToolbarView(context: Context) : View(context) {
     private val feedback = Feedback(context)
     private val handler = Handler(Looper.getMainLooper())
     private var pressed: ToolbarShortcut? = null
+    private var pressedModeSwitch = false
     private var pressedSlot = -1
     val suggestionTouchActive: Boolean get() = pressedSlot >= 0
     private var longPressed = false
@@ -74,6 +75,7 @@ class ToolbarView(context: Context) : View(context) {
     private var suggestions: List<String> = emptyList()
     private var primary = -1
     private var clipboardSuggestion: String? = null
+    private var shortcutsPinned = false
 
     private var voiceStatus: String? = null
     private var voiceRecording = false
@@ -106,6 +108,7 @@ class ToolbarView(context: Context) : View(context) {
         if (changed) {
             cancelSuggestionPress()
             pressed = null
+            pressedModeSwitch = false
             contentDescription = status ?: "Keyboard tools"
             updateProcessingAnimation()
         }
@@ -142,6 +145,7 @@ class ToolbarView(context: Context) : View(context) {
         if (s.toolbarShortcuts != settings.toolbarShortcuts) {
             cancelSuggestionPress()
             pressed = null
+            pressedModeSwitch = false
             shortcuts = s.toolbarShortcuts.visible
             laidOutWidth = -1
         }
@@ -149,7 +153,7 @@ class ToolbarView(context: Context) : View(context) {
         invalidate()
     }
 
-    /** Show word suggestions (up to 3) instead of the icons; empty list = icons again. */
+    /** Keep the current suggestions available while the shortcuts are pinned. */
     fun setSuggestions(list: List<String>, primaryIndex: Int) {
         val l = list.take(3)
         if (l == suggestions && primaryIndex == primary) return
@@ -167,9 +171,30 @@ class ToolbarView(context: Context) : View(context) {
         sendAccessibilityEvent(AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED)
     }
 
-    private val showingClipboard: Boolean get() = clipboardSuggestion != null && active == null && !voiceOn
+    private val toolbarIdle: Boolean get() = active == null && !voiceOn
+    private val showingClipboard: Boolean get() = toolbarIdle && !shortcutsPinned && clipboardSuggestion != null
     val showingSuggestions: Boolean
-        get() = (clipboardSuggestion != null || suggestions.any { it.isNotEmpty() }) && active == null && !voiceOn
+        get() = toolbarIdle && !shortcutsPinned && (clipboardSuggestion != null || suggestions.any { it.isNotEmpty() })
+    private val showingModeSwitch: Boolean get() = !voiceOn && (showingSuggestions || shortcutsPinned)
+
+    fun resetShortcutMode() {
+        pressedModeSwitch = false
+        if (!shortcutsPinned) return
+        shortcutsPinned = false
+        invalidate()
+    }
+
+    private fun switchToolbarMode(): Boolean {
+        if (!showingModeSwitch) return false
+        cancelSuggestionPress()
+        pressed = null
+        pressedModeSwitch = false
+        shortcutsPinned = !shortcutsPinned
+        if (!shortcutsPinned) active?.let { listener?.onToolbar(it) }
+        invalidate()
+        sendAccessibilityEvent(AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED)
+        return true
+    }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         setMeasuredDimension(MeasureSpec.getSize(widthMeasureSpec), dp(46f).roundToInt())
@@ -188,28 +213,35 @@ class ToolbarView(context: Context) : View(context) {
     private val micR get() = dp(19f)
     private var slots = emptyList<Slot>()
     private var textSlot: Slot? = null
+    private var switchWidth = 0f
     private var laidOutWidth = -1
     private var laidOutShortcuts = emptyList<ToolbarShortcut>()
     private var laidOutVoice = false
     private var laidOutRecording = false
     private var laidOutSuggestions = false
+    private var laidOutModeSwitch = false
 
     /** The same slots drive drawing and hit testing. A null shortcut holds text. */
     private fun updateSlots() {
         val suggest = showingSuggestions
+        val showSwitch = showingModeSwitch
         if (laidOutWidth == width && laidOutShortcuts == shortcuts &&
-            laidOutVoice == voiceOn && laidOutRecording == voiceRecording && laidOutSuggestions == suggest
+            laidOutVoice == voiceOn && laidOutRecording == voiceRecording &&
+            laidOutSuggestions == suggest && laidOutModeSwitch == showSwitch
         ) return
         laidOutWidth = width
         laidOutShortcuts = shortcuts
         laidOutVoice = voiceOn
         laidOutRecording = voiceRecording
         laidOutSuggestions = suggest
+        laidOutModeSwitch = showSwitch
+        switchWidth = if (showSwitch) min(dp(48f), width / 3f) else 0f
+        val remainingWidth = width - switchWidth
 
         if (!voiceOn && !suggest) {
-            val count = shortcuts.size.toFloat()
+            val slotWidth = remainingWidth / shortcuts.size.coerceAtLeast(1)
             slots = shortcuts.mapIndexed { index, shortcut ->
-                Slot(shortcut, width * index / count, width * (index + 1) / count)
+                Slot(shortcut, switchWidth + slotWidth * index, switchWidth + slotWidth * (index + 1))
             }
             textSlot = null
             return
@@ -223,8 +255,7 @@ class ToolbarView(context: Context) : View(context) {
         } else buildList {
             // Suggestions go where the first shortcut that they replace used to be.
             val keeps = settings.toolbarShortcuts::keepsDuringSuggestions
-            val firstReplaced = shortcuts.indexOfFirst { !keeps(it) }
-            val split = if (firstReplaced >= 0) firstReplaced else if (shortcuts.firstOrNull() == MENU) 1 else 0
+            val split = shortcuts.indexOfFirst { !keeps(it) }.coerceAtLeast(0)
             addAll(shortcuts.take(split))
             add(null)
             addAll(shortcuts.drop(split).filter(keeps))
@@ -232,13 +263,13 @@ class ToolbarView(context: Context) : View(context) {
         val flexibleCount = shortcuts.count { it != MIC && it != STICKER }.coerceAtLeast(3)
         val reserved = (if (MIC in items) dp(54f) else 0f) + (if (STICKER in items) dp(46f) else 0f)
         val fixedScale = if (reserved > 0f) {
-            min(1f, (width - dp(28f) * flexibleCount).coerceAtLeast(width / 2f) / reserved)
+            min(1f, (remainingWidth - dp(28f) * flexibleCount).coerceAtLeast(remainingWidth / 2f) / reserved)
         } else 1f
-        val freeWidth = width - reserved * fixedScale
+        val freeWidth = remainingWidth - reserved * fixedScale
         val ordinaryWidth = freeWidth / flexibleCount
         val menuWidth = if (voiceRecording) ordinaryWidth.coerceAtLeast(dp(48f)).coerceAtMost(freeWidth) else ordinaryWidth
         val textWidth = freeWidth - if (MENU in items) menuWidth else 0f
-        var left = 0f
+        var left = switchWidth
         slots = items.map { shortcut ->
             val slotWidth = when (shortcut) {
                 MENU -> menuWidth
@@ -260,6 +291,16 @@ class ToolbarView(context: Context) : View(context) {
     override fun onDraw(canvas: Canvas) {
         updateSlots()
         val cy = height / 2f
+        if (switchWidth > 0f) {
+            val cx = switchWidth / 2f
+            val color = settings.theme.textColor
+            if (pressedModeSwitch) {
+                paint.color = ThemeRender.withAlpha(color, 0.12f)
+                canvas.drawCircle(cx, cy, min(micR, cx), paint)
+            }
+            val icon = if (shortcutsPinned) R.drawable.ic_chevron_left else R.drawable.ic_grid
+            drawIcon(canvas, icon, cx, cy, min(iconSize(icon), switchWidth), ThemeRender.withAlpha(color, 0.92f))
+        }
         val voice = voiceStatus
         for (slot in slots) {
             when (val shortcut = slot.shortcut) {
@@ -291,6 +332,10 @@ class ToolbarView(context: Context) : View(context) {
     override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
         super.onInitializeAccessibilityNodeInfo(info)
         info.className = javaClass.name
+        if (showingModeSwitch) {
+            val label = if (shortcutsPinned) R.string.show_suggestions else R.string.show_shortcuts
+            info.addAction(AccessibilityNodeInfo.AccessibilityAction(R.id.action_switch_toolbar, context.getString(label)))
+        }
         if (listener != null && showsVoiceAction()) {
             info.addAction(AccessibilityNodeInfo.AccessibilityAction(
                 R.id.action_voice_input, if (voiceRecording) "Stop recording" else "Start voice recording",
@@ -310,6 +355,7 @@ class ToolbarView(context: Context) : View(context) {
     }
 
     override fun performAccessibilityAction(action: Int, arguments: Bundle?): Boolean {
+        if (action == R.id.action_switch_toolbar && switchToolbarMode()) return true
         if (action == R.id.action_cancel_recording && voiceRecording) {
             listener?.let {
                 it.onCancelRecording()
@@ -527,6 +573,11 @@ class ToolbarView(context: Context) : View(context) {
         return slot.shortcut?.takeUnless { it == MIC && voiceOn && !voiceRecording }
     }
 
+    private fun hitsModeSwitch(event: MotionEvent): Boolean {
+        updateSlots()
+        return event.x >= 0f && event.x < switchWidth && event.y >= 0f && event.y < height
+    }
+
     private fun hasSlot(i: Int) = if (showingClipboard) i == 0 else suggestions.getOrNull(i)?.isNotEmpty() == true
 
     private fun slotAt(x: Float): Int {
@@ -557,9 +608,10 @@ class ToolbarView(context: Context) : View(context) {
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 longPressed = false
+                pressedModeSwitch = hitsModeSwitch(event)
                 pressedSlot = slotAt(event.x)
                 pressed = if (pressedSlot >= 0) null else actionAt(event.x)
-                if (pressed != null || hasSlot(pressedSlot)) {
+                if (pressedModeSwitch || pressed != null || hasSlot(pressedSlot)) {
                     feedback.keyDown(null, settings)
                 }
                 if (pressedSlot >= 0 && !showingClipboard) handler.postDelayed(longPressRunnable, 500L)
@@ -569,11 +621,15 @@ class ToolbarView(context: Context) : View(context) {
                 handler.removeCallbacks(longPressRunnable)
                 val slot = pressedSlot
                 val p = pressed
+                val tappedModeSwitch = pressedModeSwitch
                 pressed = null
+                pressedModeSwitch = false
                 pressedSlot = -1
                 invalidate()
                 if (longPressed) return true
-                if (slot >= 0) {
+                if (tappedModeSwitch) {
+                    if (hitsModeSwitch(event)) switchToolbarMode()
+                } else if (slot >= 0) {
                     if (slotAt(event.x) == slot && hasSlot(slot)) {
                         if (showingClipboard) listener?.onClipboardSuggestion() else listener?.onSuggestion(slot)
                     }
@@ -586,7 +642,10 @@ class ToolbarView(context: Context) : View(context) {
             }
             MotionEvent.ACTION_CANCEL -> {
                 handler.removeCallbacks(longPressRunnable)
-                pressed = null; pressedSlot = -1; invalidate()
+                pressed = null
+                pressedModeSwitch = false
+                pressedSlot = -1
+                invalidate()
             }
         }
         return true

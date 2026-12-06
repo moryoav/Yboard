@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.22.0
+
+- Added a one-tap switch between suggestions and shortcuts while typing. Tap the four-square icon to show shortcuts and the chevron to return to suggestions.
+- Moved Settings to a gear in the shortcuts row. Shortcuts stay visible until you switch back or leave the text field.
+
 ## 1.21.3
 
 - Fixed missing word completions like `animatio` → `animation` by offering matches from the built-in dictionary when the prediction model has no completion.

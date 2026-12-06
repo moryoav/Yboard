@@ -5,7 +5,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 enum class ToolbarShortcut(val label: String, val icon: Int) {
-    MENU("Settings", R.drawable.ic_grid),
+    MENU("Settings", R.drawable.ic_settings),
     UNDO("Undo", R.drawable.ic_undo),
     THEMES("Themes", R.drawable.ic_palette),
     CLIPBOARD("Clipboard", R.drawable.ic_clipboard),
@@ -24,7 +24,7 @@ data class ToolbarShortcuts(
     val visible: List<ToolbarShortcut> get() = order.filterNot { it in hidden }
 
     fun keepsDuringSuggestions(shortcut: ToolbarShortcut): Boolean = when (shortcut) {
-        ToolbarShortcut.MENU, ToolbarShortcut.MIC -> true
+        ToolbarShortcut.MIC -> true
         ToolbarShortcut.STICKER -> stickerWithSuggestions
         else -> false
     }

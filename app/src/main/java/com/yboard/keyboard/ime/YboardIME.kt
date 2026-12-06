@@ -387,6 +387,7 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
     }
 
     override fun onFinishInput() {
+        root?.toolbar?.resetShortcutMode()
         wordLearning.clear()
         dismissClipboardOffer()
         suggestionSpace = null
