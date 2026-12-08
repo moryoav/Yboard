@@ -34,6 +34,8 @@ class KeyboardSmokeInstrumentation : Instrumentation() {
                 result.putString("result", QwenChecks.download(targetContext, args.getString("variant")))
             } else if (mode == "qwen_switch") {
                 result.putString("result", QwenChecks.switch(this, args.getString("model")))
+            } else if (mode == "personal_gemma" || mode == "personal_gemma_reopen") {
+                result.putString("result", PersonalGemmaChecks.run(this, mode.endsWith("reopen")))
             } else if (mode == "prediction_benchmark") {
                 result.putString("result", QwenChecks.benchmark(this))
             } else if (mode == "glide_rank_benchmark") {

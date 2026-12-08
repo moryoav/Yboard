@@ -1,0 +1,30 @@
+services:
+  trainer:
+    build: .
+    image: yboard-tuner:1
+    container_name: yboard-tuner
+    restart: unless-stopped
+    ports:
+      - "${TUNER_BIND:-127.0.0.1}:${TUNER_PORT:-8790}:8790"
+    volumes:
+      - "${TUNER_DATA:-./data}:/data"
+    environment:
+      TUNER_THREADS: "${TUNER_THREADS:-4}"
+      TUNER_TRAIN_SECONDS: "${TUNER_TRAIN_SECONDS:-600}"
+      TUNER_MAX_STEPS: "${TUNER_MAX_STEPS:-80}"
+      OMP_NUM_THREADS: "${TUNER_THREADS:-4}"
+      MKL_NUM_THREADS: "${TUNER_THREADS:-4}"
+      OPENBLAS_NUM_THREADS: "1"
+    cpuset: "${TUNER_CPUSET:-}"
+    cpus: 4
+    mem_limit: 8g
+    pids_limit: 128
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8790/health', timeout=3).close()"]
+      interval: 30s
+      timeout: 5s
+      start_period: 10s

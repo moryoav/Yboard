@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.23.0
+
+- Added Personal Gemma under AI models. Download a private adapter trained on Unraid and use it for offline predictions and swipe typing.
+- Added a Docker training service that recovers drafts from typing diagnostics and publishes verified adapters to Cloudflare.
+
 ## 1.22.0
 
 - Added a one-tap switch between suggestions and shortcuts while typing. Tap the four-square icon to show shortcuts and the chevron to return to suggestions.

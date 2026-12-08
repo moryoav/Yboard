@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Yboard trainer</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='trainer.css') }}">
+</head>
+<body>
+  <main>
+    <header>
+      <h1>Yboard trainer</h1>
+      <p>Train Personal Gemma on Unraid and download it in Yboard.</p>
+    </header>
+    {% if error %}<p class="notice error" role="alert">{{ error }}</p>{% endif %}
+    {% if message %}<p class="notice" role="status">{{ message }}</p>{% endif %}
+    <div class="columns">
+      <section aria-labelledby="import-heading">
+        <h2 id="import-heading">Typing logs</h2>
+        <p>Import an export from Yboard’s Typing diagnostics. Training uses the recovered drafts kept on this server.</p>
+        <form action="{{ url_for('upload_log') }}" method="post" enctype="multipart/form-data">
+          <input name="csrf" type="hidden" value="{{ csrf }}">
+          <label for="typing-log">Yboard export</label>
+          <input id="typing-log" name="log" type="file" accept=".jsonl,.txt" required>
+          <button type="submit">Import log</button>
+        </form>
+        <p class="meta">{{ count }} unique {{ 'draft' if count == 1 else 'drafts' }} ready for training</p>
+      </section>
+      <section aria-labelledby="model-heading">
+        <h2 id="model-heading">Personal Gemma</h2>
+        <div class="status" role="status">
+          {% if job %}
+            <strong>{{ {'running': 'In progress', 'published': 'Published', 'failed': 'Job stopped'}[job.status] }}</strong>
+            <p>{{ job.detail }}</p>
+            {% if job.status == 'running' %}<a href="{{ url_for('index') }}">Refresh status</a>{% endif %}
+          {% else %}
+            <strong>Awaiting first training run</strong>
+            <p>Import your log, then start training when ready.</p>
+          {% endif %}
+          {% if not assets %}<p>Gemma assets are being prepared on Unraid.</p>{% endif %}
+        </div>
+        <form action="{{ url_for('start') }}" method="post">
+          <input name="csrf" type="hidden" value="{{ csrf }}">
+          <button type="submit" {% if not assets or count == 0 or (job and job.status == 'running') %}disabled{% endif %}>
+            Train and publish
+          </button>
+        </form>
+        <p class="meta">Up to {{ minutes }} minutes or {{ steps }} training steps per run. Verification and upload follow.</p>
+        <details>
+          <summary>Android download key</summary>
+          <label for="download-key">Copy to AI models → Personal Gemma</label>
+          <input id="download-key" value="{{ download_key }}" readonly spellcheck="false" autocomplete="off">
+        </details>
+      </section>
+    </div>
+    {% if records %}
+      <section class="imports" aria-labelledby="recent-heading">
+        <h2 id="recent-heading">Recent imports</h2>
+        <ul>
+          {% for row in records %}
+            <li><span>{{ row.filename }}<small>{{ date(row.added) }}</small></span><span class="count">{{ row.drafts }} {{ 'draft' if row.drafts == 1 else 'drafts' }}</span></li>
+          {% endfor %}
+        </ul>
+      </section>
+    {% endif %}
+  </main>
+</body>
+</html>

@@ -222,7 +222,7 @@ internal object QwenChecks {
         }
     }
 
-    private fun rank(sentence: String, candidates: List<String>, onTiming: ((LocalQwen.RankTiming) -> Unit)? = null): DoubleArray {
+    fun rank(sentence: String, candidates: List<String>, onTiming: ((LocalQwen.RankTiming) -> Unit)? = null): DoubleArray {
         val done = CountDownLatch(1)
         var scores: Result<DoubleArray>? = null
         LocalQwen.rank(sentence, candidates, onTiming = onTiming) { scores = it; done.countDown() }

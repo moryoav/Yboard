@@ -1,3 +1,5 @@
+import { personalModel } from "./personal-model.mjs";
+
 const RELEASES_URL = "https://github.com/moryoav/Yboard/releases";
 
 async function latestApkUrl() {
@@ -21,8 +23,11 @@ async function latestApkUrl() {
 }
 
 export default {
-    async fetch(request) {
+    async fetch(request, env) {
         const { pathname } = new URL(request.url);
+        if (pathname.startsWith("/personal-model/v1/")) {
+            return personalModel(request, env, pathname);
+        }
         if (pathname !== "/" && pathname !== "/Yboard.apk") {
             return new Response(null, { status: 404 });
         }

@@ -2,6 +2,7 @@ package com.yboard.keyboard
 
 import android.app.Application
 import com.yboard.keyboard.ime.TypingDiagnostics
+import com.yboard.keyboard.local.PersonalGemma
 import com.yboard.keyboard.settings.Prefs
 import com.yboard.keyboard.update.UpdateCheckJob
 import com.yboard.keyboard.update.UpdateNotifications
@@ -14,6 +15,7 @@ class YboardApp : Application() {
         TypingDiagnostics.init(this)
         UsageStore.init(this)
         com.yboard.keyboard.local.QwenModel.init(this)
+        PersonalGemma.init(this)
         UpdateNotifications.initialize(this)
         UpdateCheckJob.schedule(this)
     }

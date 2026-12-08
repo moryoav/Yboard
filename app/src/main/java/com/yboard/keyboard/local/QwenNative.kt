@@ -3,7 +3,7 @@ package com.yboard.keyboard.local
 /** JNI boundary. Model state is accessed only by LocalQwen's serial worker. */
 internal object QwenNative {
     init { System.loadLibrary("yboard_qwen") }
-    external fun load(path: String, threads: Int): Long
+    external fun load(path: String, threads: Int, adapter: String? = null): Long
     external fun close(handle: Long)
     external fun cancel(): Long
     external fun clear(handle: Long)

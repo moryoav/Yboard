@@ -113,6 +113,7 @@ double log_sum(const float * logits, int count) {
 struct Engine {
     std::unique_ptr<llama_model, decltype(&llama_model_free)> model_owner{nullptr, llama_model_free};
     llama_model * model = nullptr;
+    llama_adapter_lora * adapter = nullptr;
     llama_context * context = nullptr;
     const llama_vocab * vocab = nullptr;
     std::vector<std::string> pieces;
@@ -124,7 +125,7 @@ struct Engine {
     int64_t expected = 0;
     int vocabulary;
 
-    explicit Engine(const std::string & path, int worker_threads) : threads(worker_threads) {
+    explicit Engine(const std::string & path, int worker_threads, const std::string & adapter_path) : threads(worker_threads) {
         std::call_once(initialized, [] { llama_log_set([](ggml_log_level, const char *, void *) {}, nullptr); llama_backend_init(); });
         auto params = llama_model_default_params();
         params.n_gpu_layers = 0;
@@ -132,6 +133,10 @@ struct Engine {
         model = llama_model_load_from_file(path.c_str(), params);
         if (!model) throw std::runtime_error("Could not load the verified model");
         model_owner.reset(model);
+        if (!adapter_path.empty()) {
+            adapter = llama_adapter_lora_init(model, adapter_path.c_str());
+            if (!adapter) throw std::runtime_error("Could not load Personal Gemma. Switch it off or download it again.");
+        }
         vocab = llama_model_get_vocab(model);
         vocabulary = llama_vocab_n_tokens(vocab);
         pieces.resize(vocabulary);
@@ -184,6 +189,12 @@ struct Engine {
         params.abort_callback_data = this;
         context = llama_init_from_model(model, params);
         if (!context) throw std::runtime_error("Not enough memory to prepare the model");
+        float scale = 1.f;
+        if (adapter && llama_set_adapters_lora(context, &adapter, 1, &scale) != 0) {
+            llama_free(context);
+            context = nullptr;
+            throw std::runtime_error("Could not apply the Personal Gemma adapter");
+        }
         capacity = size;
     }
     void decode(llama_batch batch) {
@@ -370,8 +381,11 @@ void fail(JNIEnv * env, const std::exception & error) { env->ThrowNew(env->FindC
 Engine * engine(jlong handle) { if (!handle) throw std::runtime_error("Qwen is not loaded"); return reinterpret_cast<Engine *>(handle); }
 }
 
-extern "C" JNIEXPORT jlong JNICALL Java_com_yboard_keyboard_local_QwenNative_load(JNIEnv * env, jobject, jstring path, jint threads) {
-    try { return reinterpret_cast<jlong>(new Engine(utf8(env, path), std::clamp<int>(threads, 1, 4))); } catch (const std::exception & error) { fail(env, error); return 0; }
+extern "C" JNIEXPORT jlong JNICALL Java_com_yboard_keyboard_local_QwenNative_load(JNIEnv * env, jobject, jstring path, jint threads, jstring adapter) {
+    try {
+        return reinterpret_cast<jlong>(new Engine(utf8(env, path), std::clamp<int>(threads, 1, 4),
+            adapter ? utf8(env, adapter) : std::string{}));
+    } catch (const std::exception & error) { fail(env, error); return 0; }
 }
 extern "C" JNIEXPORT void JNICALL Java_com_yboard_keyboard_local_QwenNative_close(JNIEnv *, jobject, jlong handle) { delete reinterpret_cast<Engine *>(handle); }
 extern "C" JNIEXPORT jlong JNICALL Java_com_yboard_keyboard_local_QwenNative_cancel(JNIEnv *, jobject) { return ++generation; }

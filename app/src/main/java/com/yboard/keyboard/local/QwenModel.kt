@@ -131,6 +131,10 @@ object QwenModel {
         if (model == selected || !state.value[model].ready || requiresTerms(model)) return
         mutable.update { it.copy(selected = model) }
         persistSelection(model)
+        reloadSelected()
+    }
+
+    @MainThread internal fun reloadSelected() {
         LocalQwen.release()
         listeners.forEach { it() }
     }

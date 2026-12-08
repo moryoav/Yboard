@@ -7,3 +7,7 @@ preview_urls = false
 [[routes]]
 pattern = "yboard.yoavmor.com"
 custom_domain = true
+
+[[kv_namespaces]]
+binding = "PERSONAL_MODELS"
+id = "163c5de1f45644128bb364d5093905d6"

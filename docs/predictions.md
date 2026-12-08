@@ -26,6 +26,15 @@ guess. When you edit a recently learned word in the same field, Yboard removes t
 count from that occurrence and learns the corrected spelling when you finish the edit.
 Historical cloud prediction usage remains readable.
 
+## Personal Gemma
+
+Under **AI models → Personal Gemma**, enter the download key from the
+[Unraid trainer](../tuner/README.md). Download the personal model, then enable
+**Use Personal Gemma**. It uses the downloaded Gemma 3 270M Base with a small
+adapter trained on your writing. **Check for model update** installs a newer
+verified adapter when available. Switch Personal Gemma off to use the base
+model with its original weights.
+
 ## Context and latency
 
 The model receives the full current sentence and one preceding completed sentence,

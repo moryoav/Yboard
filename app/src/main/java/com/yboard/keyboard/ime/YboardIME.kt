@@ -59,6 +59,7 @@ import com.yboard.keyboard.text.PredictionStats
 import com.yboard.keyboard.text.SentenceContext
 import com.yboard.keyboard.text.GlideRanking
 import com.yboard.keyboard.local.LocalQwen
+import com.yboard.keyboard.local.PersonalGemma
 import com.yboard.keyboard.local.QwenModel
 import com.yboard.keyboard.text.Pt
 import com.yboard.keyboard.text.ScoredWord
@@ -522,7 +523,7 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
         put("learnWords", settings.learnWords)
         put("suggestionsAllowedInField", suggestionsAllowed)
         put("personalizationAllowedInField", learningAllowed)
-        put("model", QwenModel.selected.label)
+        put("model", if (PersonalGemma.activeDigest(QwenModel.selected) != null) "Personal Gemma" else QwenModel.selected.label)
         put("modelReady", QwenModel.selectedState.ready)
     }
 
@@ -656,13 +657,16 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
     private var modelNoteAction = false
     private var predictionModel = QwenModel.selected
     private var predictionModelReady = QwenModel.selectedState.ready
+    private var predictionAdapter = PersonalGemma.activeDigest(predictionModel)
     private val modelListener: () -> Unit = {
         val catalog = QwenModel.state.value
         val selected = catalog.selected
         val ready = catalog[selected].ready
-        if (predictionModel != selected || predictionModelReady != ready) {
+        val adapter = PersonalGemma.activeDigest(selected)
+        if (predictionModel != selected || predictionModelReady != ready || predictionAdapter != adapter) {
             predictionModel = selected
             predictionModelReady = ready
+            predictionAdapter = adapter
             cancelAiPredictions()
             qwenInput = null
             qwenWords = emptyList()

@@ -3,6 +3,7 @@ package com.yboard.keyboard.ui
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -13,8 +14,11 @@ import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.yboard.keyboard.local.LocalQwen
+import com.yboard.keyboard.local.PersonalGemma
 import com.yboard.keyboard.local.QwenModel
 
 private val QwenModel.Variant.sizeMb get() = (size + 500_000) / 1_000_000
@@ -25,6 +29,7 @@ fun LocalPredictionSection() {
     val uriHandler = LocalUriHandler.current
     val catalog by QwenModel.state.collectAsState()
     val engine by LocalQwen.status.collectAsState()
+    val personal by PersonalGemma.state.collectAsState()
     val downloadInProgress = catalog.models.values.any { it.downloading }
     var showGemmaTerms by rememberSaveable { mutableStateOf(false) }
     var modelToRemove by rememberSaveable { mutableStateOf<QwenModel.Variant?>(null) }
@@ -58,6 +63,7 @@ fun LocalPredictionSection() {
                                     model.removing -> "Removing…"
                                     model.downloading -> if (percent == 100) "Verifying download…" else "Downloading · $percent%"
                                     model.ready && engineStatus?.loading == true -> "Loading…"
+                                    model.ready && selected && variant == QwenModel.Variant.GEMMA && personal.enabled -> "Personal Gemma in use"
                                     model.ready && selected -> "In use"
                                     model.ready -> "Downloaded"
                                     model.bytes > 0 && model.error == null -> "Paused · $percent%"
@@ -103,6 +109,7 @@ fun LocalPredictionSection() {
             }
         }
     }
+    PersonalGemmaSection(catalog)
     modelToRemove?.let { variant ->
         val fallback = QwenModel.fallbackFor(variant, catalog)
         val consequence = when {
@@ -146,6 +153,87 @@ fun LocalPredictionSection() {
                 }) { Text(if (downloaded) "Agree and use" else "Agree and download") }
             },
             dismissButton = { TextButton(onClick = { showGemmaTerms = false }) { Text("Cancel") } },
+        )
+    }
+}
+
+@Composable
+private fun PersonalGemmaSection(catalog: QwenModel.Catalog) {
+    val personal by PersonalGemma.state.collectAsState()
+    val base = QwenModel.Variant.GEMMA
+    val baseReady = catalog[base].ready && !QwenModel.requiresTerms(base)
+    val active = personal.enabled && catalog.selected == base
+    var editKey by remember { mutableStateOf(false) }
+    Section("Personal Gemma", searchable = true) {
+        Column(
+            Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                when {
+                    personal.busy -> "Checking for your personal model…"
+                    personal.installed != null -> "Downloaded · ${personal.installed?.createdAt.toString().take(10)}"
+                    else -> "Download a model trained on your typing. Requires Gemma 3 270M Base."
+                },
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (personal.busy) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            personal.error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium) }
+            personal.message?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
+            Button(
+                onClick = { if (personal.hasKey) PersonalGemma.download() else editKey = true },
+                enabled = !personal.busy,
+            ) {
+                Text(when {
+                    !personal.hasKey -> "Set download key"
+                    personal.installed == null -> "Download personal model"
+                    else -> "Check for model update"
+                })
+            }
+            if (personal.hasKey) {
+                TextButton(onClick = { editKey = true }, enabled = !personal.busy) { Text("Change download key") }
+            }
+        }
+        if (personal.installed != null) {
+            SwitchRow(
+                "Use Personal Gemma",
+                if (baseReady) "Use it for predictions and swipe typing" else "Download or enable Gemma 3 270M Base above",
+                active,
+                enabled = baseReady,
+            ) { PersonalGemma.setEnabled(it) }
+        }
+    }
+    if (editKey) {
+        var key by remember { mutableStateOf("") }
+        var rejected by remember { mutableStateOf(false) }
+        AlertDialog(
+            onDismissRequest = { editKey = false },
+            title = { Text("Personal Gemma download key") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Copy the download key from the Yboard trainer on Unraid.")
+                    OutlinedTextField(
+                        value = key,
+                        onValueChange = { key = it; rejected = false },
+                        label = { Text("Download key") },
+                        supportingText = if (rejected) ({ Text("Enter the full download key.") }) else null,
+                        isError = rejected,
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    if (PersonalGemma.setKey(key)) {
+                        editKey = false
+                        PersonalGemma.download()
+                    } else rejected = true
+                }) { Text("Save and check") }
+            },
+            dismissButton = { TextButton(onClick = { editKey = false }) { Text("Cancel") } },
         )
     }
 }

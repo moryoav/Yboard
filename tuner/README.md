@@ -1,0 +1,57 @@
+# Yboard trainer
+
+The trainer runs on Unraid. Import a Yboard typing diagnostics export, review
+the draft count, and choose **Train and publish** when ready. Further imports
+add drafts to the local corpus. Overlapping exports update matching editor
+snapshots and identical drafts count once. A successful repeat with the same
+corpus reuses the published result.
+
+Yboard diagnostics can record several copies of a draft as you edit it. The
+importer takes complete text at the end of an editor session or before the
+app clears the composer. This identifies likely finished drafts. Sent status
+depends on the messaging app. Private, password, URL, and email fields are
+excluded. The local database keeps the derived drafts, source apps, and
+import history. Cloudflare receives only the GGUF adapter.
+
+## Unraid setup
+
+Build with `docker compose build` from this directory. Set `TUNER_BIND` to the
+LAN address where the dashboard should listen. Leave it on loopback for an
+SSH-forwarded setup. Configure `TUNER_DATA` as a private persistent directory.
+The container runs as UID and GID 10001. Give that user access to the directory
+and keep its contents private. Use the LAN dashboard over a trusted local
+network.
+
+Under `TUNER_DATA/secrets`, provide three 43-character URL-safe random keys
+(each can be generated with Python's `secrets.token_urlsafe(32)`).
+
+| File | Purpose |
+|---|---|
+| `dashboard-key` | Dashboard password for the user `owner` |
+| `download-key` | Android download key and Worker secret `PERSONAL_DOWNLOAD_KEY` |
+| `publish-key` | Trainer upload key and Worker secret `PERSONAL_PUBLISH_KEY` |
+
+Bind the private Workers KV namespace as `PERSONAL_MODELS` in the Yboard
+download Worker. Set both Worker secrets and deploy from `cloudflare/`.
+The Worker stores the latest verified adapter and its metadata together.
+Cloudflare edge caches can take up to a minute to show a recent publication.
+
+Prepare the immutable Gemma base and model configuration with
+`docker compose run --rm --no-deps trainer python /app/gemma_assets.py /data/assets`.
+The trainer dequantizes the pinned base weights for training. It tokenizes
+text directly from the GGUF vocabulary and verifies each resulting adapter
+with the same llama.cpp revision used by Yboard.
+
+Start the dashboard with `docker compose up -d`. Training starts from the
+dashboard after import. A restarted or interrupted job can be started again.
+If delivery fails after the adapter is verified, choosing **Train and publish**
+again with the same drafts retries the upload.
+The default CPU limit is four cores with 8 GiB of memory. Set `TUNER_CPUSET`
+to keep training off reserved cores. The default training budget is 80 steps
+or 600 seconds, followed by evaluation, conversion, verification and upload.
+Installation and uptime alone do not schedule any training.
+
+After publication, copy **Android download key** from the dashboard into
+**AI models → Personal Gemma** in Yboard. Download the model and enable
+**Use Personal Gemma** with the Gemma base installed. Typing uses the local
+base and adapter together.

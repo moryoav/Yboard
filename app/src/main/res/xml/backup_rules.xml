@@ -3,4 +3,5 @@
 <full-backup-content>
     <exclude domain="sharedpref" path="yboard_secret.xml" />
     <exclude domain="sharedpref" path="yboard_typing_diagnostics.xml" />
+    <exclude domain="sharedpref" path="yboard_personal_model.xml" />
 </full-backup-content>
