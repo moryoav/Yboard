@@ -35,6 +35,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.lifecycleScope
+import com.yboard.keyboard.local.PersonalGemma
+import com.yboard.keyboard.local.PersonalGemmaAccess
 import com.yboard.keyboard.settings.Prefs
 import com.yboard.keyboard.ui.theme.YboardTheme
 import com.yboard.keyboard.update.AppUpdater
@@ -73,8 +75,7 @@ class MainActivity : ComponentActivity() {
             AppUpdater.removeInstalledUpdateApks(applicationContext)
         }
         enableEdgeToEdge()
-        openRequest.value = intent?.getStringExtra(EXTRA_OPEN)
-        intent?.removeExtra(EXTRA_OPEN)
+        handleLaunchRequest(intent)
         setContent {
             YboardTheme {
                 YboardSettingsApp(openRequest)
@@ -84,9 +85,20 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        intent.getStringExtra(EXTRA_OPEN)?.let { openRequest.value = it }
-        intent.removeExtra(EXTRA_OPEN)
+        handleLaunchRequest(intent)
         setIntent(intent)
+    }
+
+    private fun handleLaunchRequest(intent: Intent?) {
+        val link = intent?.takeIf { it.action == Intent.ACTION_VIEW }?.data?.takeIf { PersonalGemmaAccess.isRedirect(it) }
+        if (link != null) {
+            intent?.data = null
+            openRequest.value = OPEN_PERSONAL_GEMMA
+            PersonalGemma.finishSignIn(link)
+        } else {
+            intent?.getStringExtra(EXTRA_OPEN)?.let { openRequest.value = it }
+        }
+        intent?.removeExtra(EXTRA_OPEN)
     }
 
     companion object {
@@ -95,6 +107,7 @@ class MainActivity : ComponentActivity() {
         const val OPEN_ABOUT = "about"
         const val OPEN_UPDATES = "updates"
         const val OPEN_AI_MODELS = "ai_models"
+        const val OPEN_PERSONAL_GEMMA = "personal_gemma"
         const val OPEN_TYPING = "typing"
     }
 }
@@ -173,8 +186,9 @@ fun YboardSettingsApp(openRequest: MutableState<String?> = mutableStateOf(null))
             stackNames = listOf(Screen.HOME.name, Screen.TYPING.name)
             openRequest.value = null
         }
-        if (request == MainActivity.OPEN_AI_MODELS) {
+        if (request == MainActivity.OPEN_AI_MODELS || request == MainActivity.OPEN_PERSONAL_GEMMA) {
             stackNames = listOf(Screen.HOME.name, Screen.AI_MODELS.name)
+            if (request == MainActivity.OPEN_PERSONAL_GEMMA) searchTarget = "Personal Gemma"
             openRequest.value = null
         }
         if (request == MainActivity.OPEN_ABOUT || request == MainActivity.OPEN_UPDATES) {

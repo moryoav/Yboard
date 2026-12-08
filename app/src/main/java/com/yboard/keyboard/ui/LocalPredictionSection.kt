@@ -160,6 +160,7 @@ fun LocalPredictionSection() {
 @Composable
 private fun PersonalGemmaSection(catalog: QwenModel.Catalog) {
     val personal by PersonalGemma.state.collectAsState()
+    val browser = LocalUriHandler.current
     val base = QwenModel.Variant.GEMMA
     val baseReady = catalog[base].ready && !QwenModel.requiresTerms(base)
     val active = personal.enabled && catalog.selected == base
@@ -171,6 +172,7 @@ private fun PersonalGemmaSection(catalog: QwenModel.Catalog) {
         ) {
             Text(
                 when {
+                    personal.signingIn -> "Connecting to Cloudflare…"
                     personal.busy -> "Checking for your personal model…"
                     personal.installed != null -> "Downloaded · ${personal.installed?.createdAt.toString().take(10)}"
                     else -> "Download a model trained on your typing. Requires Gemma 3 270M Base."
@@ -181,18 +183,18 @@ private fun PersonalGemmaSection(catalog: QwenModel.Catalog) {
             if (personal.busy) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
             personal.error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium) }
             personal.message?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
-            Button(
-                onClick = { if (personal.hasKey) PersonalGemma.download() else editKey = true },
-                enabled = !personal.busy,
-            ) {
-                Text(when {
-                    !personal.hasKey -> "Set download key"
-                    personal.installed == null -> "Download personal model"
-                    else -> "Check for model update"
-                })
-            }
-            if (personal.hasKey) {
-                TextButton(onClick = { editKey = true }, enabled = !personal.busy) { Text("Change download key") }
+            if (personal.signedIn) {
+                Button(onClick = { PersonalGemma.download() }, enabled = !personal.busy) {
+                    Text(if (personal.installed == null) "Download personal model" else "Check for model update")
+                }
+                TextButton(onClick = PersonalGemma::signOut, enabled = !personal.busy) { Text("Sign out") }
+            } else {
+                Button(onClick = {
+                    PersonalGemma.signIn { uri -> runCatching { browser.openUri(uri.toString()) }.isSuccess }
+                }, enabled = !personal.busy) { Text("Sign in with email") }
+                TextButton(onClick = { editKey = true }, enabled = !personal.busy) {
+                    Text("Use a download key")
+                }
             }
         }
         if (personal.installed != null) {
@@ -233,7 +235,16 @@ private fun PersonalGemmaSection(catalog: QwenModel.Catalog) {
                     } else rejected = true
                 }) { Text("Save and check") }
             },
-            dismissButton = { TextButton(onClick = { editKey = false }) { Text("Cancel") } },
+            dismissButton = {
+                if (personal.hasKey) {
+                    TextButton(onClick = {
+                        editKey = false
+                        PersonalGemma.download()
+                    }) { Text("Use saved key") }
+                } else {
+                    TextButton(onClick = { editKey = false }) { Text("Cancel") }
+                }
+            },
         )
     }
 }

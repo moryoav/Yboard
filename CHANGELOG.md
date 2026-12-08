@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.24.0
+
+- Added Cloudflare email sign-in for Personal Gemma downloads and updates.
+
 ## 1.23.1
 
 - Increased typing diagnostics retention from 8 MiB to 64 MiB and streamed exports to keep memory use low.

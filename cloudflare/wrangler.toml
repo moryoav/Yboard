@@ -8,6 +8,13 @@ preview_urls = false
 pattern = "yboard.yoavmor.com"
 custom_domain = true
 
+[[routes]]
+pattern = "yboard-model.yoavmor.com"
+custom_domain = true
+
+[vars]
+PERSONAL_ACCESS_AUDIENCE = "7f953a6fbec60532b598839ff009afeec83f04c87e70ac6be50180f8297ee5da"
+
 [[kv_namespaces]]
 binding = "PERSONAL_MODELS"
 id = "163c5de1f45644128bb364d5093905d6"

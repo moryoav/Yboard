@@ -1,3 +1,5 @@
+import { verifiedOwner } from "./personal-sign-in.mjs";
+
 const ROOT = "/personal-model/v1/";
 const MANIFEST = "manifest.json";
 const CURRENT = "current";
@@ -40,12 +42,17 @@ async function publish(request, models, sha256) {
     return Response.json(manifest, { status: 201, headers: PRIVATE });
 }
 
-export async function personalModel(request, env, pathname) {
+export async function personalModel(request, env, pathname, { emailOnly = false, access } = {}) {
     const publishing = request.method === "PUT";
     const reading = request.method === "GET" || request.method === "HEAD";
-    if (!publishing && !reading) return status(405);
-    const canPublish = authorized(request, env?.PERSONAL_PUBLISH_KEY);
-    if (publishing ? !canPublish : !canPublish && !authorized(request, env?.PERSONAL_DOWNLOAD_KEY)) return status(401);
+    if (emailOnly) {
+        if (!reading) return status(405);
+        if (!(await verifiedOwner(access, env))) return status(401);
+    } else {
+        if (!publishing && !reading) return status(405);
+        const canPublish = authorized(request, env?.PERSONAL_PUBLISH_KEY);
+        if (publishing ? !canPublish : !canPublish && !authorized(request, env?.PERSONAL_DOWNLOAD_KEY)) return status(401);
+    }
 
     const name = pathname.slice(ROOT.length);
     const sha256 = name.endsWith(".gguf") ? name.slice(0, -5) : "";

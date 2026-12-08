@@ -57,6 +57,8 @@ class KeyboardSmokeInstrumentation : Instrumentation() {
                 result.putString("result", PredictionImeChecks(this).checkCorrectionLearning())
             } else if (mode == "typing_diagnostics") {
                 result.putString("result", PredictionImeChecks(this).checkTypingDiagnostics())
+            } else if (mode == "personal_gemma_sign_in") {
+                result.putString("result", PersonalGemmaChecks.checkSignIn(this))
             } else if (mode == "typing_diagnostics_capacity") {
                 result.putString("result", checkTypingDiagnosticsCapacity())
             } else if (mode == "composer_toolbar") {

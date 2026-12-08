@@ -2,6 +2,7 @@ package com.yboard.keyboard.local
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import androidx.annotation.MainThread
@@ -36,9 +37,11 @@ internal object PersonalGemma {
 
     data class State(
         val hasKey: Boolean = false,
+        val signedIn: Boolean = false,
         val installed: Adapter? = null,
         val enabled: Boolean = false,
         val busy: Boolean = false,
+        val signingIn: Boolean = false,
         val message: String? = null,
         val error: String? = null,
     )
@@ -51,11 +54,13 @@ internal object PersonalGemma {
         .followRedirects(false).followSslRedirects(false).callTimeout(90, TimeUnit.SECONDS).build()
     private lateinit var prefs: SharedPreferences
     private lateinit var directory: File
+    private lateinit var access: PersonalGemmaAccess
 
     @MainThread fun init(context: Context) {
         if (::prefs.isInitialized) return
         directory = File(context.noBackupFilesDir, "personal-gemma").apply { mkdirs() }
         prefs = context.getSharedPreferences("yboard_personal_model", Context.MODE_PRIVATE)
+        access = PersonalGemmaAccess(prefs)
         val installed = runCatching {
             val json = JSONObject(prefs.getString(INSTALLED, null) ?: return@runCatching null)
             decodeManifest(json).takeIf {
@@ -65,6 +70,7 @@ internal object PersonalGemma {
         }.getOrNull()
         mutable.value = State(
             hasKey = prefs.getString(ACCESS_KEY, null)?.let(keyPattern::matches) == true,
+            signedIn = access.signedIn,
             installed = installed,
             enabled = installed != null && prefs.getBoolean(ENABLED, false),
         )
@@ -83,6 +89,55 @@ internal object PersonalGemma {
         return true
     }
 
+    @MainThread fun signIn(openBrowser: (Uri) -> Boolean) {
+        if (state.value.busy) return
+        mutable.update { it.copy(busy = true, signingIn = true, message = null, error = null) }
+        worker.execute {
+            val result = runCatching { access.prepare(http) }
+            main.post {
+                val opened = result.getOrNull()?.let(openBrowser) == true
+                mutable.update {
+                    it.copy(
+                        busy = false, signingIn = false,
+                        message = if (opened) "Finish signing in from your browser." else null,
+                        error = when {
+                            opened -> null
+                            result.isSuccess -> "Open a web browser on this device to sign in."
+                            else -> signInError(result.exceptionOrNull())
+                        },
+                    )
+                }
+            }
+        }
+    }
+
+    @MainThread fun finishSignIn(link: Uri) {
+        if (state.value.busy) return
+        mutable.update { it.copy(busy = true, signingIn = true, message = null, error = null) }
+        worker.execute {
+            val result = runCatching { access.finish(http, link) }
+            main.post {
+                mutable.update {
+                    it.copy(signedIn = access.signedIn, busy = false, signingIn = false,
+                        error = result.exceptionOrNull()?.let(::signInError))
+                }
+                if (result.isSuccess) download()
+            }
+        }
+    }
+
+    @MainThread fun signOut() {
+        if (state.value.busy) return
+        val result = runCatching { access.clear() }
+        mutable.update {
+            it.copy(signedIn = access.signedIn, message = null,
+                error = if (result.isFailure) "Could not clear Cloudflare sign-in. Try again." else null)
+        }
+    }
+
+    private fun signInError(failure: Throwable?): String =
+        (failure as? PersonalGemmaAccess.SignInProblem)?.message ?: "Could not sign in to Cloudflare. Try again."
+
     @MainThread fun setEnabled(enabled: Boolean) {
         val base = QwenModel.Variant.GEMMA
         if (enabled && (state.value.installed == null || !QwenModel.state.value[base].ready || QwenModel.requiresTerms(base))) return
@@ -97,16 +152,21 @@ internal object PersonalGemma {
 
     @MainThread fun download(client: OkHttpClient = http) {
         if (state.value.busy) return
-        val key = prefs.getString(ACCESS_KEY, null) ?: return
+        val signedIn = access.signedIn
+        val key = prefs.getString(ACCESS_KEY, null)
+        if (!signedIn && key == null) return
         val previous = state.value.installed
         mutable.update { it.copy(busy = true, message = null, error = null) }
         worker.execute {
-            val result = runCatching { receive(client, key, previous) }
+            val result = runCatching {
+                if (signedIn) receiveSignedIn(client, previous) else receive(client, SERVICE, checkNotNull(key), previous)
+            }
             main.post {
                 result.onSuccess { adapter ->
                     mutable.update {
                         it.copy(
                             installed = adapter ?: previous,
+                            signedIn = access.signedIn,
                             busy = false,
                             message = when {
                                 adapter == null -> "No personal model has been published yet."
@@ -119,22 +179,41 @@ internal object PersonalGemma {
                         QwenModel.reloadSelected()
                     }
                 }.onFailure { failure ->
-                    val message = (failure as? DownloadProblem)?.message ?: "Could not download Personal Gemma. Try again."
-                    mutable.update { it.copy(busy = false, error = message) }
+                    val message = when (failure) {
+                        is DownloadProblem, is PersonalGemmaAccess.SignInProblem -> failure.message
+                        else -> "Could not download Personal Gemma. Try again."
+                    }
+                    mutable.update { it.copy(signedIn = access.signedIn, busy = false, error = message) }
                 }
             }
         }
     }
 
     private class DownloadProblem(message: String) : Exception(message)
+    private class AccessRejected : Exception()
 
-    private fun request(client: OkHttpClient, key: String, name: String) = client.newCall(
-        Request.Builder().url(SERVICE + name).header("Authorization", "Bearer $key").build()
+    private fun request(client: OkHttpClient, service: String, key: String, name: String) = client.newCall(
+        Request.Builder().url(service + name).header("Authorization", "Bearer $key")
+            .header("Accept", if (name.endsWith(".gguf")) "application/octet-stream" else "application/json").build()
     )
 
-    private fun receive(client: OkHttpClient, key: String, previous: Adapter?): Adapter? {
-        val manifest = request(client, key, "manifest.json").execute().use { response ->
+    private fun receiveSignedIn(client: OkHttpClient, previous: Adapter?): Adapter? {
+        val service = PersonalGemmaAccess.MODEL_URL
+        try {
+            return receive(client, service, access.accessToken(client), previous)
+        } catch (_: AccessRejected) {
+            try {
+                return receive(client, service, access.accessToken(client, refresh = true), previous)
+            } catch (_: AccessRejected) {
+                throw access.signInRequired()
+            }
+        }
+    }
+
+    private fun receive(client: OkHttpClient, service: String, key: String, previous: Adapter?): Adapter? {
+        val manifest = request(client, service, key, "manifest.json").execute().use { response ->
             if (response.code == 404) return null
+            if (response.code == 401 && service == PersonalGemmaAccess.MODEL_URL) throw AccessRejected()
             if (response.code == 401) throw DownloadProblem("The download key was rejected. Check the key and try again.")
             if (!response.isSuccessful) throw DownloadProblem("The personal model service is temporarily unavailable.")
             val source = response.body?.source() ?: throw DownloadProblem("The model information was empty.")
@@ -146,7 +225,8 @@ internal object PersonalGemma {
 
         val part = File(directory, "download.part")
         try {
-            request(client, key, "${adapter.sha256}.gguf").execute().use { response ->
+            request(client, service, key, "${adapter.sha256}.gguf").execute().use { response ->
+                if (response.code == 401 && service == PersonalGemmaAccess.MODEL_URL) throw AccessRejected()
                 if (response.code == 404) throw DownloadProblem("The personal model just changed. Check for updates again.")
                 if (!response.isSuccessful) throw DownloadProblem("The model download failed. Try again.")
                 val body = response.body ?: throw DownloadProblem("The model download was empty.")

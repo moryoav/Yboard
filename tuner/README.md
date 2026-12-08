@@ -40,6 +40,13 @@ download Worker. Set both Worker secrets and deploy from `cloudflare/`.
 The Worker stores the latest verified adapter and its metadata together.
 Cloudflare edge caches can take up to a minute to show a recent publication.
 
+For email sign-in, protect `yboard-model.yoavmor.com` with a self-hosted
+Cloudflare Access application. Allow the owner's email through the One-time PIN
+provider, enable Managed OAuth, and allow the exact redirect URI
+`https://yboard.yoavmor.com/personal-gemma/authorized` for public clients. Set
+`PERSONAL_ACCESS_AUDIENCE` in `wrangler.toml` to the application's audience tag
+and the Worker secret `PERSONAL_ACCESS_EMAIL` to the address in the policy.
+
 Prepare the immutable Gemma base and model configuration with
 `docker compose run --rm --no-deps trainer python /app/gemma_assets.py /data/assets`.
 The trainer dequantizes the pinned base weights for training. It tokenizes
@@ -55,7 +62,7 @@ to keep training off reserved cores. The default training budget is 80 steps
 or 600 seconds, followed by evaluation, conversion, verification and upload.
 Installation and uptime alone do not schedule any training.
 
-After publication, copy **Android download key** from the dashboard into
-**AI models → Personal Gemma** in Yboard. Download the model and enable
-**Use Personal Gemma** with the Gemma base installed. Typing uses the local
-base and adapter together.
+After publication, open **AI models → Personal Gemma → Sign in with email** in
+Yboard. Enter the PIN Cloudflare emails you. The app downloads the model on
+return. Enable **Use Personal Gemma** with the Gemma base installed. The
+dashboard also provides a download key for versions that use one.

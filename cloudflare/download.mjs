@@ -1,4 +1,5 @@
 import { personalModel } from "./personal-model.mjs";
+import { androidAssociation, returnToAndroid } from "./personal-sign-in.mjs";
 
 const RELEASES_URL = "https://github.com/moryoav/Yboard/releases";
 
@@ -23,11 +24,20 @@ async function latestApkUrl() {
 }
 
 export default {
-    async fetch(request, env) {
-        const { pathname } = new URL(request.url);
+    async fetch(request, env, context) {
+        const url = new URL(request.url);
+        const { hostname, pathname } = url;
+        if (hostname === "yboard-model.yoavmor.com") {
+            return pathname.startsWith("/personal-model/v1/")
+                ? personalModel(request, env, pathname, { emailOnly: true, access: context?.access })
+                : new Response(null, { status: 404 });
+        }
+        if (hostname !== "yboard.yoavmor.com") return new Response(null, { status: 404 });
         if (pathname.startsWith("/personal-model/v1/")) {
             return personalModel(request, env, pathname);
         }
+        if (pathname === "/.well-known/assetlinks.json" && request.method === "GET") return androidAssociation();
+        if (pathname === "/personal-gemma/authorized" && request.method === "GET") return returnToAndroid(url);
         if (pathname !== "/" && pathname !== "/Yboard.apk") {
             return new Response(null, { status: 404 });
         }
