@@ -66,7 +66,7 @@ internal fun TypingDiagnosticsScreen(onBack: () -> Unit) {
                 when {
                     status.writeFailed -> "Yboard had trouble writing to the log. Some events may be missing."
                     !status.hasLog -> "No log recorded yet."
-                    else -> "Yboard keeps recent events on this device. Turning recording off leaves the log available to export."
+                    else -> "Yboard keeps up to ${TypingDiagnostics.MAX_LOG_MIB} MiB of recent events on this device. Turning recording off leaves the log available to export."
                 }
             )
             Row(

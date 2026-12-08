@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.23.1
+
+- Increased typing diagnostics retention from 8 MiB to 64 MiB and streamed exports to keep memory use low.
+- Increased the Unraid trainer’s log upload limit to 64 MiB and streamed log processing.
+
 ## 1.23.0
 
 - Added Personal Gemma under AI models. Download a private adapter trained on Unraid and use it for offline predictions and swipe typing.

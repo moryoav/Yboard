@@ -2,10 +2,12 @@
 
 from dataclasses import dataclass
 from datetime import datetime
+from io import BytesIO
 import json
 
 
-MAX_LOG_BYTES = 16 * 1024 * 1024
+MAX_LOG_MIB = 64
+MAX_LOG_BYTES = MAX_LOG_MIB * 1024 * 1024
 
 
 @dataclass
@@ -63,15 +65,16 @@ class Editor:
         return draft
 
 
-def extract(raw):
+def extract(source):
     """Return candidates at editor close or composer clear, with stable IDs across exports."""
-    try:
-        lines = raw.decode("utf-8-sig").split("\n")
-    except UnicodeError as error:
-        raise ValueError("Choose a Yboard typing log saved as UTF-8.") from error
+    lines = BytesIO(source) if isinstance(source, bytes) else source
     editors, drafts = {}, []
     saw_row = False
-    for line in lines:
+    for index, raw_line in enumerate(lines):
+        try:
+            line = raw_line.decode("utf-8-sig" if index == 0 else "utf-8")
+        except UnicodeError as error:
+            raise ValueError("Choose a Yboard typing log saved as UTF-8.") from error
         if not line.strip():
             continue
         try:

@@ -19,7 +19,7 @@ from uuid import uuid4
 from flask import Flask, Response, abort, redirect, render_template, request, url_for
 from werkzeug.utils import secure_filename
 
-from corpus import MAX_LOG_BYTES, extract
+from corpus import MAX_LOG_BYTES, MAX_LOG_MIB, extract
 from gemma_assets import ASSET_NAMES, BASE_SHA256, sha256_file
 
 
@@ -50,12 +50,16 @@ def database(path):
         connection.close()
 
 
-def import_log(path, filename, raw):
-    digest = hashlib.sha256(raw).hexdigest()
+def import_log(path, filename, source):
+    hasher = hashlib.sha256()
+    for chunk in iter(lambda: source.read(1024 * 1024), b""):
+        hasher.update(chunk)
+    digest = hasher.hexdigest()
     with database(path) as db:
         if db.execute("SELECT 1 FROM imports WHERE digest = ?", (digest,)).fetchone():
             return "This log is already imported."
-    drafts = extract(raw)
+    source.seek(0)
+    drafts = extract(source)
     if not drafts:
         return "No complete drafts were found in this log."
     with database(path) as db:
@@ -212,18 +216,18 @@ def create_app(data_dir=None):
 
     @app.errorhandler(413)
     def oversized(_error):
-        return page(error="Choose a Yboard log smaller than 16 MiB.", status=413)
+        return page(error=f"Choose a Yboard log of {MAX_LOG_MIB} MiB or less.", status=413)
 
     @app.post("/import")
     def upload_log():
         file = request.files.get("log")
         if not file or not file.filename:
             return page(error="Choose a Yboard typing log.", status=400)
-        payload = file.stream.read(MAX_LOG_BYTES + 1)
-        if len(payload) > MAX_LOG_BYTES:
+        if file.stream.seek(0, os.SEEK_END) > MAX_LOG_BYTES:
             return oversized(None)
+        file.stream.seek(0)
         try:
-            return page(message=import_log(db_path, file.filename, payload))
+            return page(message=import_log(db_path, file.filename, file.stream))
         except (ValueError, UnicodeError) as error:
             return page(error=str(error), status=400)
 

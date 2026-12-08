@@ -6,6 +6,10 @@ add drafts to the local corpus. Overlapping exports update matching editor
 snapshots and identical drafts count once. A successful repeat with the same
 corpus reuses the published result.
 
+The dashboard accepts typing logs up to 64 MiB. Yboard rotates its log in two
+32 MiB segments. Import exports periodically if you want to keep drafts from
+older segments in the training corpus.
+
 Yboard diagnostics can record several copies of a draft as you edit it. The
 importer takes complete text at the end of an editor session or before the
 app clears the composer. This identifies likely finished drafts. Sent status

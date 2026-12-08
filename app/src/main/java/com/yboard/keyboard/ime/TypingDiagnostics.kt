@@ -3,8 +3,8 @@ package com.yboard.keyboard.ime
 import android.content.Context
 import android.content.SharedPreferences
 import android.net.Uri
-import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.IOException
 import java.time.Instant
@@ -21,9 +21,10 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
-/** On-device JSON Lines. All file operations are ordered on the same worker. */
+/** On-device JSON Lines. Edits and export snapshots are ordered on the same worker. */
 internal object TypingDiagnostics {
-    private const val SEGMENT_BYTES = 4 * 1024 * 1024L
+    const val MAX_LOG_MIB = 64
+    private const val SEGMENT_BYTES = MAX_LOG_MIB / 2 * 1024L * 1024
     private lateinit var prefs: SharedPreferences
     private lateinit var previous: File
     private lateinit var current: File
@@ -87,18 +88,34 @@ internal object TypingDiagnostics {
     }
 
     suspend fun export(context: Context, destination: Uri) {
-        val snapshot = withContext(worker) {
-            ByteArrayOutputStream().apply {
-                listOf(previous, current).filter { it.isFile }.forEach { file ->
-                    file.inputStream().use { it.copyTo(this) }
+        val snapshot = mutableListOf<Pair<FileInputStream, Long>>()
+        try {
+            withContext(worker) {
+                // Open both segments before logging can rename or unlink either one.
+                for (file in listOf(previous, current)) {
+                    val size = file.length()
+                    if (size > 0) snapshot += FileInputStream(file) to size
                 }
-            }.toByteArray()
-        }
-        if (snapshot.isEmpty()) throw IOException("There is no typing log")
-        withContext(Dispatchers.IO) {
-            val output = context.contentResolver.openOutputStream(destination, "wt")
-                ?: throw IOException("Could not open export destination")
-            output.use { it.write(snapshot) }
+            }
+            if (snapshot.isEmpty()) throw IOException("There is no typing log")
+            withContext(Dispatchers.IO) {
+                val destinationStream = context.contentResolver.openOutputStream(destination, "wt")
+                    ?: throw IOException("Could not open export destination")
+                destinationStream.use { output ->
+                    val buffer = ByteArray(64 * 1024)
+                    for ((input, size) in snapshot) {
+                        var remaining = size
+                        while (remaining > 0) {
+                            val count = input.read(buffer, 0, minOf(remaining, buffer.size.toLong()).toInt())
+                            if (count < 0) throw IOException("The typing log ended during export")
+                            output.write(buffer, 0, count)
+                            remaining -= count
+                        }
+                    }
+                }
+            }
+        } finally {
+            snapshot.forEach { (input, _) -> runCatching { input.close() } }
         }
     }
 

@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from corpus import extract, utf16_length
+from corpus import MAX_LOG_BYTES, extract, utf16_length
 from gemma_assets import ASSET_NAMES
 from web import create_app, database
 
@@ -77,7 +77,9 @@ class DashboardTest(unittest.TestCase):
             csrf = form.split('name="csrf" type="hidden" value="', 1)[1].split('"', 1)[0]
             self.assertEqual(client.post("/train", headers=headers).status_code, 403)
             self.assertEqual(client.post("/train", headers=headers, data={"csrf": csrf}).status_code, 409)
-            content = log(new_editor(), editor_edit("See you soon"), CLOSE)
+            draft_log = log(new_editor(), editor_edit("See you soon"), CLOSE)
+            padding = log({"event": "recording_started", "padding": "x" * 65536}) + b"\n"
+            content = padding * ((MAX_LOG_BYTES - len(draft_log)) // len(padding)) + draft_log
             for expected in ("Recovered 1 draft", "This log is already imported."):
                 result = client.post("/import", headers=headers, data={
                     "csrf": csrf, "log": (BytesIO(content), "fixture.jsonl"),
