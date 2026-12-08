@@ -2,6 +2,7 @@ package com.yboard.keyboard.local
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.net.Network
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
@@ -9,6 +10,8 @@ import androidx.annotation.MainThread
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import okhttp3.Dispatcher
+import okhttp3.Dns
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
@@ -163,21 +166,7 @@ internal object PersonalGemma {
             }
             main.post {
                 result.onSuccess { adapter ->
-                    mutable.update {
-                        it.copy(
-                            installed = adapter ?: previous,
-                            signedIn = access.signedIn,
-                            busy = false,
-                            message = when {
-                                adapter == null -> "No personal model has been published yet."
-                                adapter == previous -> "You have the latest personal model."
-                                else -> "Personal model downloaded."
-                            },
-                        )
-                    }
-                    if (adapter != null && adapter != previous && activeDigest(QwenModel.selected) != null) {
-                        QwenModel.reloadSelected()
-                    }
+                    applyDownload(previous, adapter, report = true)
                 }.onFailure { failure ->
                     val message = when (failure) {
                         is DownloadProblem, is PersonalGemmaAccess.SignInProblem -> failure.message
@@ -186,6 +175,59 @@ internal object PersonalGemma {
                     mutable.update { it.copy(signedIn = access.signedIn, busy = false, error = message) }
                 }
             }
+        }
+    }
+
+    fun scheduledClient(network: Network?): OkHttpClient = http.newBuilder().dispatcher(Dispatcher()).apply {
+        if (network != null) {
+            socketFactory(network.socketFactory)
+            dns(object : Dns {
+                override fun lookup(hostname: String) = network.getAllByName(hostname).toList()
+            })
+        }
+    }.build()
+
+    @MainThread fun syncDaily(client: OkHttpClient, running: () -> Boolean, completed: (Boolean) -> Unit): Boolean {
+        if (!TrainingSync.state.value.active || state.value.busy) return false
+        if (!access.signedIn) {
+            TrainingSync.status("Sign in with email to resume daily sync.")
+            return false
+        }
+        val previous = state.value.installed
+        mutable.update { it.copy(busy = true, error = null) }
+        worker.execute {
+            val upload = runCatching { TrainingSync.upload(client, { refresh -> access.accessToken(client, refresh) }, running) }
+            val update = if (running() && access.signedIn && TrainingSync.state.value.modelUpdates) {
+                runCatching { receiveSignedIn(client, previous) }
+            } else null
+            main.post {
+                if (update?.isSuccess == true) applyDownload(previous, update.getOrNull(), report = false)
+                else mutable.update { it.copy(signedIn = access.signedIn, busy = false) }
+                val failed = upload.isFailure || update?.isFailure == true
+                if (running() && failed) {
+                    TrainingSync.status(if (access.signedIn) "Daily sync will retry when Android schedules it."
+                        else "Sign in with email to resume daily sync.")
+                }
+                completed(failed && access.signedIn)
+            }
+        }
+        return true
+    }
+
+    @MainThread private fun applyDownload(previous: Adapter?, adapter: Adapter?, report: Boolean) {
+        mutable.update {
+            it.copy(
+                installed = adapter ?: previous, signedIn = access.signedIn, busy = false,
+                message = when {
+                    !report -> null
+                    adapter == null -> "No personal model has been published yet."
+                    adapter == previous -> "You have the latest personal model."
+                    else -> "Personal model downloaded."
+                },
+            )
+        }
+        if (adapter != null && adapter != previous && activeDigest(QwenModel.selected) != null) {
+            QwenModel.reloadSelected()
         }
     }
 

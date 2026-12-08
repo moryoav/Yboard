@@ -96,6 +96,7 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
     private var suggestionSpace: SuggestionSpace? = null
     private var editorInfo: EditorInfo? = null
     private var trace: TypingTrace? = null
+    private val trainingDraft = TrainingDraftCapture()
     private var traceViewActive = false
     private var traceRestarting = false
     private var selecting = false
@@ -216,6 +217,7 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
         imageWorker.shutdownNow()
         endVoice()
         stopTrace()
+        trainingDraft.finish()
         cancelAiPredictions()
         if (Build.VERSION.SDK_INT >= 31) {
             try { getSystemService(WindowManager::class.java)?.removeCrossWindowBlurEnabledListener(blurListener) } catch (_: Exception) {}
@@ -356,6 +358,7 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
         traceViewActive = true
         traceRestarting = restarting
         typingTrace()?.let(::traceConfiguration)
+        trainingDraft.start(info, currentInputConnection, restarting)
         lastAutoCorrect = null
         lastSwipe = null
         clearReplacementSession()
@@ -384,6 +387,7 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
         stripBefore = null
         root?.keyboard?.cancelAllPointers()
         stopTrace()
+        trainingDraft.finish()
         super.onFinishInputView(finishingInput)
     }
 
@@ -398,6 +402,7 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
         closeSticker()
         endVoice()
         stopTrace()
+        trainingDraft.finish()
         super.onFinishInput()
         cancelAiPredictions()
         qwenWords = emptyList()
@@ -459,6 +464,7 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
     ) {
         super.onUpdateSelection(oldSelStart, oldSelEnd, newSelStart, newSelEnd, candidatesStart, candidatesEnd)
         typingTrace()?.selection(currentInputConnection, oldSelStart, oldSelEnd, newSelStart, newSelEnd)
+        trainingDraft.selection(currentInputConnection, newSelStart, newSelEnd)
         selStart = newSelStart
         selEnd = newSelEnd
         if (oldSelEnd != newSelEnd) {
@@ -528,12 +534,13 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
     }
 
     private fun traceConnection(connection: InputConnection, source: String, relatedId: Int? = null): InputConnection =
-        typingTrace()?.wrap(connection, source, relatedId) ?: connection
+        trainingDraft.wrap(typingTrace()?.wrap(connection, source, relatedId) ?: connection, source)
 
     private fun traceEditorAction(source: String, operation: String, action: () -> Unit) {
         val trace = typingTrace()
-        val connection = if (trace == null) null else currentInputConnection
-        if (trace == null || connection == null) action() else trace.observe(connection, source, operation, action)
+        val connection = currentInputConnection
+        if (trace == null || connection == null) trainingDraft.observeKeyEvent(connection, source, action)
+        else trace.observe(connection, source, operation) { trainingDraft.observeKeyEvent(connection, source, action) }
     }
 
     // ----------------------------------------------------------- word engine

@@ -60,9 +60,30 @@ again with the same drafts retries the upload.
 The default CPU limit is four cores with 8 GiB of memory. Set `TUNER_CPUSET`
 to keep training off reserved cores. The default training budget is 80 steps
 or 600 seconds, followed by evaluation, conversion, verification and upload.
-Installation and uptime alone do not schedule any training.
+The manual workflow runs when you select **Train and publish**.
 
 After publication, open **AI models → Personal Gemma → Sign in with email** in
 Yboard. Enter the PIN Cloudflare emails you. The app downloads the model on
 return. Enable **Use Personal Gemma** with the Gemma base installed. The
 dashboard also provides a download key for versions that use one.
+
+## Automatic draft sync
+
+In **AI models → Personal Gemma**, sign in with email and turn on **Sync training drafts**.
+Yboard queues drafts composed with the keyboard in WhatsApp and the ChatGPT Android app,
+including Codex. On a charging device with unmetered Wi-Fi, the daily job encrypts
+pending drafts for Unraid and sends a batch through the private `TRAINING_INBOX` Workers KV
+namespace. The phone keeps its queue until Unraid confirms import. The server deletes the
+encrypted batch after import. Unprocessed batches expire after seven days and receipts expire
+after 30 days.
+
+The trainer automatically imports batches when `training-private.pem` and `training-import-key`
+are present under `TUNER_DATA/secrets`. The private key must be the RSA-3072 key paired with
+the public key in the Android build. The import credential must match the Worker secret
+`TRAINING_IMPORT_KEY`. The private key stays on Unraid.
+
+Automatic training checks for 50 new distinct training drafts and six reserved drafts per app.
+It trains a fresh adapter from the accumulated corpus and samples older and newer drafts when
+the pool exceeds the step budget. The exported adapter must improve held-out next-word scores
+for at least one app and match or improve the other before it can replace the current model.
+Enable **Automatic model updates** in Yboard to fetch newly published adapters on the daily job.

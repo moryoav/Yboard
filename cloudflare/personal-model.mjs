@@ -9,7 +9,7 @@ const HASH = /^[0-9a-f]{64}$/;
 const KEY = /^[A-Za-z0-9_-]{43}$/;
 const PRIVATE = { "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff" };
 
-function authorized(request, secret) {
+export function hasBearerKey(request, secret) {
     if (!KEY.test(secret ?? "")) return false;
     const header = request.headers.get("Authorization") ?? "";
     if (!header.startsWith("Bearer ") || header.length !== secret.length + 7) return false;
@@ -50,8 +50,8 @@ export async function personalModel(request, env, pathname, { emailOnly = false,
         if (!(await verifiedOwner(access, env))) return status(401);
     } else {
         if (!publishing && !reading) return status(405);
-        const canPublish = authorized(request, env?.PERSONAL_PUBLISH_KEY);
-        if (publishing ? !canPublish : !canPublish && !authorized(request, env?.PERSONAL_DOWNLOAD_KEY)) return status(401);
+        const canPublish = hasBearerKey(request, env?.PERSONAL_PUBLISH_KEY);
+        if (publishing ? !canPublish : !canPublish && !hasBearerKey(request, env?.PERSONAL_DOWNLOAD_KEY)) return status(401);
     }
 
     const name = pathname.slice(ROOT.length);

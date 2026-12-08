@@ -1,13 +1,13 @@
 """Private LAN dashboard and one durable training job at a time."""
 
-from contextlib import contextmanager
 from datetime import datetime
 import hashlib
 import hmac
 import json
 import os
 from pathlib import Path
-import sqlite3
+import random
+import re
 import subprocess
 import sys
 from threading import Thread
@@ -20,11 +20,16 @@ from flask import Flask, Response, abort, redirect, render_template, request, ur
 from werkzeug.utils import secure_filename
 
 from corpus import MAX_LOG_BYTES, MAX_LOG_MIB, extract
+from draft_inbox import DraftInbox, sync_forever
 from gemma_assets import ASSET_NAMES, BASE_SHA256, sha256_file
+from storage import AUTOMATION_SCHEMA, database, training_rows
+from training_quality import APP_NAMES, MIN_HOLDOUT, compare
 
 
 SERVICE = "https://yboard.yoavmor.com/personal-model/v1/"
 MAX_ADAPTER_BYTES = 16 * 1024 * 1024
+NEW_DRAFTS_TO_TRAIN = 50
+SECONDS_PER_DAY = 86_400
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS imports (
     digest TEXT PRIMARY KEY, filename TEXT NOT NULL, drafts INTEGER NOT NULL, added REAL NOT NULL
@@ -37,17 +42,6 @@ CREATE TABLE IF NOT EXISTS jobs (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS one_job ON jobs(status) WHERE status = 'running';
 """
-
-
-@contextmanager
-def database(path):
-    connection = sqlite3.connect(path, timeout=10)
-    connection.row_factory = sqlite3.Row
-    try:
-        with connection:
-            yield connection
-    finally:
-        connection.close()
 
 
 def import_log(path, filename, source):
@@ -79,6 +73,28 @@ def import_log(path, filename, source):
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
+
+
+def current_adapter(key, destination=None):
+    client = urllib.request.build_opener(NoRedirect())
+    headers = {"Authorization": f"Bearer {key}", "User-Agent": "Yboard-Trainer/1.0"}
+    with client.open(urllib.request.Request(SERVICE + "manifest.json", headers=headers), timeout=20) as response:
+        manifest = json.loads(response.read(4096))
+    if not isinstance(manifest, dict):
+        raise ValueError("Invalid published adapter manifest")
+    digest, size = manifest.get("sha256", ""), manifest.get("bytes")
+    if (manifest.get("schemaVersion"), manifest.get("baseSha256")) != (1, BASE_SHA256) or not (
+        isinstance(digest, str) and re.fullmatch(r"[0-9a-f]{64}", digest)
+        and type(size) is int and 256 <= size <= MAX_ADAPTER_BYTES
+    ):
+        raise ValueError("Invalid published adapter manifest")
+    if destination is not None:
+        with client.open(urllib.request.Request(SERVICE + digest + ".gguf", headers=headers), timeout=30) as response:
+            contents = response.read(size + 1)
+        if len(contents) != size or hashlib.sha256(contents).hexdigest() != digest:
+            raise ValueError("Published adapter failed checksum validation")
+        destination.write_bytes(contents)
+    return digest
 
 
 def publish_adapter(path, key):
@@ -119,34 +135,125 @@ def job_status(db_path, job_id, status, detail):
                    (status, detail, time.time(), job_id))
 
 
-def run_job(db_path, directory, job_id, key, threads, seconds, steps):
+def reserve_job(db, directory, rows, sample=None, heldout=None):
+    texts = [row["text"] for row in rows]
+    data = json.dumps(texts, ensure_ascii=False).encode()
+    digest = hashlib.sha256(data).hexdigest()
+    prior = db.execute("SELECT * FROM jobs WHERE corpus = ? ORDER BY updated DESC LIMIT 1", (digest,)).fetchone()
+    if prior and prior["status"] == "published":
+        return None
+    job_id = uuid4().hex
+    if prior and prior["status"] == "failed":
+        prior_run = directory / "runs" / prior["id"]
+        if (prior_run / "benchmark.json").exists() == (heldout is not None):
+            job_id = prior["id"]
+    run = directory / "runs" / job_id
+    run.mkdir(exist_ok=True)
+    (run / "corpus.json").write_bytes(data if sample is None else json.dumps(sample, ensure_ascii=False).encode())
+    if heldout is not None:
+        (run / "benchmark.json").write_text(json.dumps(heldout, ensure_ascii=False), encoding="utf-8")
+    db.execute("INSERT OR REPLACE INTO jobs VALUES (?, ?, 'running', 'Preparing training', ?)",
+               (job_id, digest, time.time()))
+    return job_id
+
+
+def report_auto_result(db_path, job_id, count, status, detail):
+    with database(db_path) as db:
+        db.execute("UPDATE jobs SET status=?, detail=?, updated=? WHERE id=?", (status, detail, time.time(), job_id))
+        db.execute("UPDATE training_schedule SET last_count=? WHERE id=1", (count,))
+
+
+def run_job(db_path, directory, job_id, key, threads, seconds, steps, automatic_count=None):
     run = directory / "runs" / job_id
     assets = directory / "assets"
     adapter, stats = run / "personal.gguf", run / "stats.json"
+    benchmark, baseline = run / "benchmark.json", run / "benchmark-base.gguf"
     stage = "training"
     try:
         if not (adapter.exists() and stats.exists()):
             job_status(db_path, job_id, "running", "Fine-tuning Gemma")
             with (run / "training.log").open("a", encoding="utf-8") as output:
-                subprocess.run([
+                command = [
                     sys.executable, str(Path(__file__).with_name("training.py")),
                     "--assets", str(assets), "--corpus", str(run / "corpus.json"),
                     "--artifact", str(adapter), "--stats", str(stats),
                     "--threads", str(threads), "--seconds", str(seconds), "--steps", str(steps),
-                ], stdout=output, stderr=subprocess.STDOUT, check=True, timeout=seconds + 360)
-        stage = "upload"
-        job_status(db_path, job_id, "running", "Publishing and verifying the adapter")
-        publish_adapter(adapter, key)
+                ]
+                if automatic_count is not None:
+                    command.append("--external-benchmark")
+                subprocess.run(command, stdout=output, stderr=subprocess.STDOUT, check=True, timeout=seconds + 360)
         summary = json.loads(stats.read_text(encoding="utf-8"))
         detail = f"{summary['steps']} steps · {summary['training_seconds']:g} s of training"
         if summary["base_loss"] is not None:
             detail += f" · Held-out loss {summary['base_loss']:g} → {summary['adapted_loss']:g}"
-        job_status(db_path, job_id, "published", detail)
+        already_published = False
+        if automatic_count is not None:
+            stage = "evaluation"
+            job_status(db_path, job_id, "running", "Checking held-out next words")
+            baseline_digest = current_adapter(key, baseline)
+            already_published = baseline_digest == sha256_file(adapter)
+            if not already_published:
+                improves, result = compare(assets, baseline, adapter, json.loads(benchmark.read_text(encoding="utf-8")))
+                if not improves:
+                    report_auto_result(db_path, job_id, automatic_count, "held", result)
+                    (run / "corpus.json").unlink(missing_ok=True)
+                    benchmark.unlink(missing_ok=True)
+                    return
+                if current_adapter(key) != baseline_digest:
+                    raise ValueError("The published model changed during evaluation")
+                detail += f" · {result}"
+        stage = "upload"
+        if not already_published:
+            job_status(db_path, job_id, "running", "Publishing and verifying the adapter")
+            publish_adapter(adapter, key)
+        if automatic_count is None:
+            job_status(db_path, job_id, "published", detail)
+        else:
+            report_auto_result(db_path, job_id, automatic_count, "published", detail)
         (run / "corpus.json").unlink(missing_ok=True)
-    except (OSError, ValueError, subprocess.SubprocessError, KeyError):
-        detail = ("Cloudflare delivery could not be verified. Start again with the same drafts to retry the upload."
-                  if stage == "upload" else "Training stopped before an adapter was verified. See the local training log.")
+        benchmark.unlink(missing_ok=True)
+    except (OSError, ValueError, subprocess.SubprocessError, KeyError, RuntimeError):
+        detail = {
+            "training": "Training stopped before an adapter was verified. See the local training log.",
+            "evaluation": "The held-out model comparison could not be completed. Automatic training will retry.",
+            "upload": "Cloudflare delivery could not be verified. The trainer can retry the upload.",
+        }[stage]
         job_status(db_path, job_id, "failed", detail)
+    finally:
+        baseline.unlink(missing_ok=True)
+
+
+def sample_training_rows(rows, steps):
+    if len(rows) <= steps:
+        return [row["text"] for row in rows]
+    chronologically = sorted(rows, key=lambda row: row["observed"])
+    recent_count = (steps + 1) // 2
+    boundary = len(rows) - max(recent_count, len(rows) // 3)
+    rng = random.Random(174)
+    sampled = rng.sample(chronologically[:boundary], steps - recent_count)
+    sampled += rng.sample(chronologically[boundary:], recent_count)
+    return [row["text"] for row in sampled]
+
+
+def reserve_automatic(db_path, directory, steps):
+    now = time.time()
+    with database(db_path) as db:
+        db.execute("BEGIN IMMEDIATE")
+        state = db.execute("SELECT last_count, last_attempt FROM training_schedule WHERE id=1").fetchone()
+        if now - state["last_attempt"] < SECONDS_PER_DAY or db.execute("SELECT 1 FROM jobs WHERE status='running'").fetchone():
+            return None
+        rows = training_rows(db)
+        if len(rows) - state["last_count"] < NEW_DRAFTS_TO_TRAIN:
+            return None
+        heldout = [(r["app"], r["text"]) for r in db.execute("SELECT app, text FROM training_holdout ORDER BY app, text")]
+        if any(sum(group == app for group, _ in heldout) < MIN_HOLDOUT for app in APP_NAMES):
+            return None
+        job_id = reserve_job(db, directory, rows, sample_training_rows(rows, steps), heldout)
+        db.execute("UPDATE training_schedule SET last_attempt=? WHERE id=1", (now,))
+        if job_id is None:
+            db.execute("UPDATE training_schedule SET last_count=? WHERE id=1", (len(rows),))
+            return None
+        return job_id, len(rows)
 
 
 def create_app(data_dir=None):
@@ -166,10 +273,24 @@ def create_app(data_dir=None):
     (directory / "runs").mkdir(exist_ok=True)
     with database(db_path) as db:
         db.executescript(SCHEMA)
+        db.executescript(AUTOMATION_SCHEMA)
+        db.execute("INSERT OR IGNORE INTO training_schedule VALUES (1, ?, 0)", (len(training_rows(db)),))
         db.execute("UPDATE jobs SET status = 'failed', detail = 'Restart interrupted the job. Start it again.' WHERE status = 'running'")
+
+    inbox = None
+    private_key = directory / "secrets" / "training-private.pem"
+    import_key = directory / "secrets" / "training-import-key"
+    if private_key.is_file() and import_key.is_file():
+        inbox = DraftInbox(db_path, private_key, import_key.read_text(encoding="utf-8").strip(),
+                           urllib.request.build_opener(NoRedirect()))
 
     def assets_ready():
         return all((assets / name).is_file() for name in ASSET_NAMES)
+
+    def maybe_train():
+        if assets_ready() and (job := reserve_automatic(db_path, directory, steps)):
+            job_id, count = job
+            run_job(db_path, directory, job_id, credentials["publish-key"], threads, seconds, steps, count)
 
     @app.before_request
     def authenticate():
@@ -204,8 +325,12 @@ def create_app(data_dir=None):
         with database(db_path) as db:
             imports = db.execute("SELECT * FROM imports ORDER BY added DESC LIMIT 12").fetchall()
             job = db.execute("SELECT * FROM jobs ORDER BY updated DESC LIMIT 1").fetchone()
-            count = db.execute("SELECT COUNT(DISTINCT text) FROM drafts").fetchone()[0]
+            count = len(training_rows(db))
+            last_count = db.execute("SELECT last_count FROM training_schedule WHERE id=1").fetchone()[0]
+            holdout = dict(db.execute("SELECT app, COUNT(*) FROM training_holdout GROUP BY app").fetchall())
         return render_template("trainer.html", records=imports, job=job, count=count, assets=assets_ready(),
+                               auto=inbox is not None, new_drafts=max(0, count - last_count),
+                               threshold=NEW_DRAFTS_TO_TRAIN, holdout=holdout, apps=APP_NAMES, holdout_min=MIN_HOLDOUT,
                                csrf=csrf, download_key=credentials["download-key"], message=message, error=error,
                                minutes=seconds // 60, steps=steps,
                                date=lambda value: datetime.fromtimestamp(value).astimezone().strftime("%d %b %Y, %H:%M")), status
@@ -239,22 +364,16 @@ def create_app(data_dir=None):
             db.execute("BEGIN IMMEDIATE")
             if db.execute("SELECT 1 FROM jobs WHERE status = 'running'").fetchone():
                 return redirect(url_for("index"), code=303)
-            texts = [row[0] for row in db.execute("SELECT DISTINCT text FROM drafts ORDER BY text")]
-            if not texts:
+            rows = training_rows(db)
+            if not rows:
                 return page(error="Import a typing log with complete drafts first.", status=409)
-            data = json.dumps(texts, ensure_ascii=False).encode()
-            digest = hashlib.sha256(data).hexdigest()
-            prior = db.execute("SELECT * FROM jobs WHERE corpus = ? ORDER BY updated DESC LIMIT 1", (digest,)).fetchone()
-            if prior and prior["status"] == "published":
+            job_id = reserve_job(db, directory, rows)
+            if job_id is None:
                 return page(message="The current drafts were already trained and published.")
-            job_id = prior["id"] if prior else uuid4().hex
-            run = directory / "runs" / job_id
-            run.mkdir(exist_ok=True)
-            (run / "corpus.json").write_bytes(data)
-            db.execute("INSERT OR REPLACE INTO jobs VALUES (?, ?, 'running', 'Preparing training', ?)",
-                       (job_id, digest, time.time()))
         Thread(target=run_job, args=(db_path, directory, job_id, credentials["publish-key"], threads, seconds, steps),
                daemon=True).start()
         return redirect(url_for("index"), code=303)
 
+    if inbox is not None:
+        Thread(target=sync_forever, args=(inbox, maybe_train), name="yboard-draft-sync", daemon=True).start()
     return app

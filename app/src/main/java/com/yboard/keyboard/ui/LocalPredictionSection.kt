@@ -20,6 +20,7 @@ import androidx.compose.ui.unit.dp
 import com.yboard.keyboard.local.LocalQwen
 import com.yboard.keyboard.local.PersonalGemma
 import com.yboard.keyboard.local.QwenModel
+import com.yboard.keyboard.local.TrainingSync
 
 private val QwenModel.Variant.sizeMb get() = (size + 500_000) / 1_000_000
 
@@ -160,6 +161,7 @@ fun LocalPredictionSection() {
 @Composable
 private fun PersonalGemmaSection(catalog: QwenModel.Catalog) {
     val personal by PersonalGemma.state.collectAsState()
+    val sync by TrainingSync.state.collectAsState()
     val browser = LocalUriHandler.current
     val base = QwenModel.Variant.GEMMA
     val baseReady = catalog[base].ready && !QwenModel.requiresTerms(base)
@@ -204,6 +206,23 @@ private fun PersonalGemmaSection(catalog: QwenModel.Catalog) {
                 active,
                 enabled = baseReady,
             ) { PersonalGemma.setEnabled(it) }
+        }
+        SwitchRow(
+            "Sync training drafts", "Encrypt and sync drafts from WhatsApp and ChatGPT/Codex to Unraid",
+            sync.capture, enabled = personal.signedIn || sync.capture,
+        ) { TrainingSync.setCapture(it) }
+        SwitchRow(
+            "Automatic model updates", "Check for a new adapter while charging on Wi-Fi",
+            sync.modelUpdates, enabled = personal.signedIn || sync.modelUpdates,
+        ) { TrainingSync.setModelUpdates(it) }
+        if (sync.active || sync.pending > 0) {
+            val pending = if (sync.pending == 1) "1 draft queued" else "${sync.pending} drafts queued"
+            val status = if (sync.capture || sync.pending > 0) listOfNotNull(pending, sync.status).joinToString(" · ")
+            else sync.status.orEmpty()
+            if (status.isNotEmpty()) {
+                Text(status, modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
+                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
         }
     }
     if (editKey) {

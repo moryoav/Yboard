@@ -30,7 +30,7 @@
         <h2 id="model-heading">Personal Gemma</h2>
         <div class="status" role="status">
           {% if job %}
-            <strong>{{ {'running': 'In progress', 'published': 'Published', 'failed': 'Job stopped'}[job.status] }}</strong>
+            <strong>{{ {'running': 'In progress', 'published': 'Published', 'failed': 'Job stopped', 'held': 'Current model kept'}[job.status] }}</strong>
             <p>{{ job.detail }}</p>
             {% if job.status == 'running' %}<a href="{{ url_for('index') }}">Refresh status</a>{% endif %}
           {% else %}
@@ -46,6 +46,10 @@
           </button>
         </form>
         <p class="meta">Up to {{ minutes }} minutes or {{ steps }} training steps per run. Verification and upload follow.</p>
+        {% if auto %}
+        <p class="meta">Automatic training · {{ new_drafts }} of {{ threshold }} new drafts</p>
+        <p class="meta">Held-out drafts{% for app, name in apps.items() %} · {{ name }} {{ holdout.get(app, 0) }}/{{ holdout_min }}{% endfor %}</p>
+        {% endif %}
         <details>
           <summary>Android download key</summary>
           <label for="download-key">Copy to AI models → Personal Gemma</label>

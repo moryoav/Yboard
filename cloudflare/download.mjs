@@ -1,3 +1,4 @@
+import { draftSync, DRAFT_SYNC_ROOT } from "./draft-sync.mjs";
 import { personalModel } from "./personal-model.mjs";
 import { androidAssociation, returnToAndroid } from "./personal-sign-in.mjs";
 
@@ -28,11 +29,13 @@ export default {
         const url = new URL(request.url);
         const { hostname, pathname } = url;
         if (hostname === "yboard-model.yoavmor.com") {
+            if (pathname.startsWith(DRAFT_SYNC_ROOT)) return draftSync(request, url, env, context?.access, true);
             return pathname.startsWith("/personal-model/v1/")
                 ? personalModel(request, env, pathname, { emailOnly: true, access: context?.access })
                 : new Response(null, { status: 404 });
         }
         if (hostname !== "yboard.yoavmor.com") return new Response(null, { status: 404 });
+        if (pathname.startsWith(DRAFT_SYNC_ROOT)) return draftSync(request, url, env);
         if (pathname.startsWith("/personal-model/v1/")) {
             return personalModel(request, env, pathname);
         }

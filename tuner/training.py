@@ -22,7 +22,7 @@ def add_adapter(model):
     ))
 
 
-def tokenize(assets, texts):
+def tokenize(assets, texts, *, quiet=False):
     data = bytearray()
     for text in texts:
         encoded = text.encode("utf-8")
@@ -30,7 +30,7 @@ def tokenize(assets, texts):
         data.extend(encoded)
     result = subprocess.run(
         ["verify-adapter", "--tokenize", str(assets / BASE_FILE)],
-        input=data, stdout=subprocess.PIPE, check=True, timeout=90,
+        input=data, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL if quiet else None, check=True, timeout=90,
     )
     sequences = [[int(token) for token in line.split()] for line in result.stdout.splitlines()]
     if len(sequences) != len(texts):
@@ -94,13 +94,15 @@ def train(args):
     rng = random.Random(174)
     texts = json.loads(args.corpus.read_text(encoding="utf-8"))
     rng.shuffle(texts)
-    holdout_count = min(8, max(1, len(texts) // 10)) if len(texts) > 1 else 0
+    holdout_count = 0 if args.external_benchmark or len(texts) < 2 else min(8, max(1, len(texts) // 10))
     base = load(args.assets)
     prefix, *sequences = tokenize(args.assets, [PREFIX.rstrip()] + [PREFIX + text for text in texts])
     heldout = list(examples(sequences[:holdout_count], prefix))[:8]
-    batches = list(examples(sequences[holdout_count:], prefix))
-    if not batches:
+    groups = [list(examples([sequence], prefix)) for sequence in sequences[holdout_count:]]
+    groups = [group for group in groups if group]
+    if not groups:
         raise ValueError("No text suitable for language model training")
+    batches = [example for group in groups for example in group]
     base_loss = evaluate(base, heldout)
     model = add_adapter(base)
     model.train()
@@ -110,6 +112,8 @@ def train(args):
     deadline = started + args.seconds
     steps = 0
     for _ in range(3):
+        if args.external_benchmark:
+            batches = [rng.choice(group) for group in groups]
         rng.shuffle(batches)
         for example in batches:
             if steps >= args.steps or (steps and time.monotonic() >= deadline):
@@ -140,6 +144,7 @@ def train(args):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
+    parser.add_argument("--external-benchmark", action="store_true")
     parser.add_argument("--assets", type=Path, required=True)
     parser.add_argument("--corpus", type=Path, required=True)
     parser.add_argument("--artifact", type=Path, required=True)

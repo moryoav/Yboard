@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.25.0
+
+- Added opt-in encrypted draft sync for WhatsApp and ChatGPT/Codex on Android.
+- Added automatic Unraid training with held-out next-word checks and automatic Personal Gemma model updates.
+
 ## 1.24.0
 
 - Added Cloudflare email sign-in for Personal Gemma downloads and updates.
