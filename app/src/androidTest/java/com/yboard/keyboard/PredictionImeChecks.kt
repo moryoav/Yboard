@@ -32,6 +32,7 @@ import java.io.File
 import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
 import org.json.JSONObject
+import kotlin.math.roundToInt
 
 /** Real service, separate app editor and actual local model. Synthetic text only. */
 internal class PredictionImeChecks(private val instrumentation: Instrumentation) {
@@ -48,13 +49,18 @@ internal class PredictionImeChecks(private val instrumentation: Instrumentation)
     private fun pendingSwipes() = (field("pendingSwipes").get(ime) as Collection<*>).size
     private fun text() = ime.currentInputConnection?.getTextBeforeCursor(SentenceContext.READ_LIMIT, 0)?.toString().orEmpty()
     private fun draft() = text() + ime.currentInputConnection.getTextAfterCursor(SentenceContext.READ_LIMIT, 0)?.toString().orEmpty()
-    private fun tapToolbar(x: Float) {
-        val toolbar = root().toolbar
+    private fun tapToolbar(x: Float, toolbar: ToolbarView = root().toolbar) {
         val downTime = SystemClock.uptimeMillis()
         for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
             val event = MotionEvent.obtain(downTime, SystemClock.uptimeMillis(), action, x, toolbar.height / 2f, 0)
             try { check(toolbar.dispatchTouchEvent(event)) } finally { event.recycle() }
         }
+    }
+
+    private fun suggestionCenters(toolbar: ToolbarView): Map<Int, Float> {
+        val slotAt = ToolbarView::class.java.getDeclaredMethod("slotAt", java.lang.Float.TYPE).apply { isAccessible = true }
+        return (0 until toolbar.width step 4).groupBy { slotAt.invoke(toolbar, it.toFloat()) as Int }
+            .filterKeys { it >= 0 }.mapValues { (_, pixels) -> (pixels.first() + pixels.last()) / 2f }
     }
 
     private fun touchGlide(word: String, beforeLift: () -> Unit = {}) {
@@ -183,6 +189,78 @@ internal class PredictionImeChecks(private val instrumentation: Instrumentation)
             }
             return "Composer shortcuts, toolbar switching while typing, editor reset, mic tap, voice edits, and password/code autofill passed"
         } finally { onMain { Prefs.update { saved } } }
+    }
+
+    fun checkAdaptivePredictions(): String {
+        val context = instrumentation.targetContext
+        Prefs.init(context)
+        QwenModel.init(context)
+        val saved = Prefs.current
+        val savedModel = QwenModel.selected
+        val sentenceInput = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+        try {
+            onMain {
+                val toolbar = ToolbarView(context)
+                var tapped = -1
+                toolbar.listener = object : ToolbarView.Listener {
+                    override fun onToolbar(action: ToolbarShortcut) = Unit
+                    override fun onSuggestion(index: Int) { tapped = index }
+                }
+                fun layout(widthDp: Int) {
+                    val width = (toolbar.resources.displayMetrics.density * widthDp).roundToInt()
+                    toolbar.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY), 0)
+                    toolbar.layout(0, 0, width, toolbar.measuredHeight)
+                }
+                val candidates = listOf("go", "yes", "do", "extraordinarilylongsuggestion", "collaboration", "reconsidering", ",")
+                toolbar.setSuggestions(candidates, 1, fitToWidth = true)
+                layout(412)
+                val wide = suggestionCenters(toolbar)
+                check(wide.keys == setOf(0, 1, 2, 6)) { "Expected three words and a mark, got ${wide.keys}" }
+                wide.forEach { (index, x) ->
+                    tapToolbar(x, toolbar)
+                    check(tapped == index) { "Tap selected $tapped instead of $index" }
+                }
+                layout(318)
+                check(suggestionCenters(toolbar).keys == setOf(0, 1, 6))
+                toolbar.setSuggestions(listOf("go", "yes", "do", "one", "two", "be"), 1, fitToWidth = true)
+                layout(412)
+                check(suggestionCenters(toolbar).size > 3)
+                check(QwenModel.state.value[QwenModel.Variant.QWEN3].ready)
+                QwenModel.select(QwenModel.Variant.QWEN3)
+                Prefs.update { it.copy(language = "en", suggestions = true, nextWords = true, toolbar = true,
+                    toolbarShortcuts = ToolbarShortcuts(), learnWords = false, autoCaps = true) }
+            }
+
+            launch("If you're free", sentenceInput)
+            onMain { ime.onKey(KeyDef(KeyType.SPACE, " ")) }
+            await("comma after typing a space") { "," in slots() }
+            onMain { tapToolbar(suggestionCenters(root().toolbar).getValue(slots().indexOf(","))) }
+            await("comma attached to the finished word") { text() == "If you're free, " }
+
+            launch("Thanks for your hel", sentenceInput)
+            await("help completion") { "help" in slots() }
+            onMain { tapToolbar(suggestionCenters(root().toolbar).getValue(slots().indexOf("help"))) }
+            await("period after accepting a word") { "." in slots() && text() == "Thanks for your help " }
+            onMain { tapToolbar(suggestionCenters(root().toolbar).getValue(slots().indexOf("."))) }
+            await("period attached to the completed word") { text() == "Thanks for your help. " }
+            onMain { ime.onKey(KeyDef(KeyType.CHAR, "t")) }
+            await("sentence capitalization") { text() == "Thanks for your help. T" }
+
+            launch("If you're free ", sentenceInput)
+            await("comma before moving the cursor") { "," in slots() }
+            onMain {
+                val index = slots().indexOf(",")
+                ime.currentInputConnection.setSelection(3, 3)
+                ime.onSuggestion(index)
+                check(draft() == "If you're free ") { "A stale punctuation tap changed the draft" }
+            }
+            return "Width-based fit, full tap targets, adaptive word count, comma, period, capitalization, and stale cursor guard passed"
+        } finally {
+            onMain {
+                Prefs.update { saved }
+                QwenModel.select(savedModel)
+            }
+        }
     }
 
     /** Measures the real IME from synthetic finger lift until the editor receives the word. */

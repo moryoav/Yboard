@@ -5,6 +5,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import com.yboard.keyboard.text.ScoredWord
+import com.yboard.keyboard.text.PredictedPunctuation
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.util.concurrent.CancellationException
@@ -20,13 +21,14 @@ object LocalQwen {
         val error: String? = null,
         val model: QwenModel.Variant? = null,
     )
-    data class Result(val candidates: List<ScoredWord>, val elapsedMs: Long) {
+    data class Result(val candidates: List<ScoredWord>, val punctuation: List<ScoredWord>, val elapsedMs: Long) {
         val words: List<String> get() = candidates.map { it.word }
     }
     data class RankTiming(
         val workerWaitMs: Long, val modelLoadMs: Long, val contextMs: Long, val scoringMs: Long, val callbackWaitMs: Long,
     )
-    private const val PREDICTION_LIMIT = 3
+    private const val COMPLETION_LIMIT = 3
+    private const val NEXT_WORD_LIMIT = 6
     private val mutable = MutableStateFlow(Status())
     val status = mutable.asStateFlow()
     private val main = Handler(Looper.getMainLooper())
@@ -127,10 +129,14 @@ object LocalQwen {
             val result = runCatching {
                 val start = SystemClock.elapsedRealtime()
                 ensureLoaded(model)
-                val scores = DoubleArray(PREDICTION_LIMIT)
-                val words = QwenNative.predict(handle, context, prefix, id, scores)
+                val scores = DoubleArray(if (prefix.isEmpty()) NEXT_WORD_LIMIT else COMPLETION_LIMIT)
+                val markScores = if (prefix.isEmpty()) DoubleArray(PredictedPunctuation.marks.size) else null
+                val words = QwenNative.predict(handle, context, prefix, id, scores, markScores)
                 val candidates = words.mapIndexed { index, word -> ScoredWord(word, scores[index]) }
-                Result(candidates, SystemClock.elapsedRealtime() - start)
+                val punctuation = markScores?.mapIndexed { index, score ->
+                    ScoredWord(PredictedPunctuation.marks[index], score)
+                }.orEmpty()
+                Result(candidates, punctuation, SystemClock.elapsedRealtime() - start)
             }
             main.post {
                 if (id == ticket) {

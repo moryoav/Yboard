@@ -21,6 +21,7 @@ import com.yboard.keyboard.R
 import com.yboard.keyboard.settings.ToolbarShortcut
 import com.yboard.keyboard.settings.ToolbarShortcut.*
 import com.yboard.keyboard.settings.YboardSettings
+import com.yboard.keyboard.text.PredictedPunctuation
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
@@ -74,6 +75,7 @@ class ToolbarView(context: Context) : View(context) {
 
     private var suggestions: List<String> = emptyList()
     private var primary = -1
+    private var fitSuggestions = false
     private var clipboardSuggestion: String? = null
     private var shortcutsPinned = false
 
@@ -154,11 +156,13 @@ class ToolbarView(context: Context) : View(context) {
     }
 
     /** Keep the current suggestions available while the shortcuts are pinned. */
-    fun setSuggestions(list: List<String>, primaryIndex: Int) {
-        val l = list.take(3)
-        if (l == suggestions && primaryIndex == primary) return
-        suggestions = l
+    fun setSuggestions(list: List<String>, primaryIndex: Int, fitToWidth: Boolean = false) {
+        val candidates = if (fitToWidth) list else list.take(3)
+        if (candidates == suggestions && primaryIndex == primary && fitToWidth == fitSuggestions) return
+        cancelSuggestionPress()
+        suggestions = candidates
         primary = primaryIndex
+        fitSuggestions = fitToWidth
         invalidate()
     }
 
@@ -526,19 +530,63 @@ class ToolbarView(context: Context) : View(context) {
         return floatArrayOf(l, l + widths[0], l + widths[0] + widths[1], l + total)
     }
 
+    private data class SuggestionCell(val index: Int, val left: Float, val right: Float) {
+        val width: Float get() = right - left
+    }
+
+    private fun suggestionCells(slot: Slot): List<SuggestionCell> {
+        if (!fitSuggestions) {
+            val edges = slotEdges(slot)
+            return List(3) { SuggestionCell(it, edges[it], edges[it + 1]) }
+        }
+        val available = (slot.width - dp(2f)).coerceAtLeast(0f)
+        stripTextSize = dp(16.5f)
+        text.textSize = stripTextSize
+        val widths = suggestions.mapIndexed { index, word ->
+            text.typeface = if (index == primary) Fonts.medium(context) else Fonts.regular(context)
+            max(dp(48f), text.measureText(word) + dp(16f))
+        }
+        val mark = suggestions.indexOfLast { it in PredictedPunctuation.marks }
+        val selected = mutableListOf<Int>()
+        var remaining = available
+        if (primary in suggestions.indices) {
+            selected += primary
+            remaining -= min(available, widths[primary])
+        }
+        if (mark >= 0 && widths[mark] <= remaining) {
+            selected += mark
+            remaining -= widths[mark]
+        }
+        // The first two candidates trade positions to keep the best word prominent.
+        for (index in suggestions.indices) {
+            if (index == primary || index == mark || widths[index] > remaining) continue
+            selected += index
+            remaining -= widths[index]
+        }
+        selected.sort()
+        val wordCount = selected.count { it != mark }
+        val extra = if (wordCount > 0) remaining / wordCount else 0f
+        var left = if (wordCount > 0) slot.left else slot.left + remaining
+        return selected.map { index ->
+            val width = min(available, widths[index]) + if (index == mark) 0f else extra
+            SuggestionCell(index, left, left + width).also { left = it.right }
+        }
+    }
+
     private fun drawSuggestions(canvas: Canvas, slot: Slot, cy: Float) {
         val t = settings.theme
         if (slot.width <= dp(2f)) return
-        val e = slotEdges(slot)
-        val even = abs((e[1] - e[0]) - (e[2] - e[1])) < 1f
-        for (i in 0 until 3) {
-            val left = e[i]
-            val w = e[i + 1] - e[i]
+        val cells = suggestionCells(slot)
+        val even = !fitSuggestions && abs(cells[0].width - cells[1].width) < 1f
+        for ((position, cell) in cells.withIndex()) {
+            val i = cell.index
+            val left = cell.left
+            val w = cell.width
             if (i == pressedSlot && hasSlot(i)) {
                 paint.color = ThemeRender.withAlpha(t.textColor, 0.12f)
                 canvas.drawRoundRect(left + dp(2f), dp(5f), left + w - dp(2f), height - dp(5f), dp(12f), dp(12f), paint)
             }
-            if (i > 0 && (even || (hasSlot(i) && hasSlot(i - 1)))) {
+            if (position > 0 && (even || (hasSlot(i) && hasSlot(cells[position - 1].index)))) {
                 paint.color = ThemeRender.withAlpha(t.textColor, 0.18f)
                 canvas.drawRect(left - dp(0.5f), cy - dp(9f), left + dp(0.5f), cy + dp(9f), paint)
             }
@@ -589,8 +637,7 @@ class ToolbarView(context: Context) : View(context) {
             return if (x >= clip.left + dp(2f) && x < clip.right - dp(2f)) 0 else -1
         }
         if (x < slot.left || x >= slot.right - dp(2f)) return -1
-        val e = slotEdges(slot)
-        return (0 until 3).firstOrNull { x < e[it + 1] } ?: 2
+        return suggestionCells(slot).firstOrNull { x >= it.left && x < it.right }?.index ?: -1
     }
 
     private val longPressRunnable = Runnable {

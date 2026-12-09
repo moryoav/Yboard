@@ -54,6 +54,7 @@ import com.yboard.keyboard.settings.ToolbarShortcut
 import com.yboard.keyboard.settings.YboardSettings
 import com.yboard.keyboard.text.Dictionary
 import com.yboard.keyboard.text.EmojiSearch
+import com.yboard.keyboard.text.PredictedPunctuation
 import com.yboard.keyboard.text.PredictionContext
 import com.yboard.keyboard.text.PredictionStats
 import com.yboard.keyboard.text.SentenceContext
@@ -130,7 +131,7 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
         personalWords(MyWords.languageOf(word))?.record(word, amount)
     }
 
-    /** What each of the 3 strip slots will type ("" = empty slot). */
+    /** Editor actions associated with suggestion indices ("" = empty slot). */
     private var slotWords: List<String> = emptyList()
     private var slotDisplay: List<String> = emptyList()
     private var typedSlot = -1
@@ -320,7 +321,7 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
         closeSticker()
         cancelAiPredictions()
         LocalQwen.clearContext()
-        qwenWords = emptyList()
+        qwenResult = null
         qwenInput = null
         predictionFieldActive = false
         failedInput = null
@@ -381,7 +382,7 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
         closeSticker()
         endVoice()
         cancelAiPredictions()
-        qwenWords = emptyList()
+        qwenResult = null
         qwenInput = null
         failedInput = null
         stripBefore = null
@@ -405,7 +406,7 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
         trainingDraft.finish()
         super.onFinishInput()
         cancelAiPredictions()
-        qwenWords = emptyList()
+        qwenResult = null
         qwenInput = null
         failedInput = null
         stripBefore = null
@@ -490,7 +491,7 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
 
     private fun onSettingsChanged(s: YboardSettings) {
         cancelAiPredictions()
-        qwenWords = emptyList()
+        qwenResult = null
         qwenInput = null
         settings = s
         typingTrace()?.let(::traceConfiguration)
@@ -624,7 +625,7 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
         return (ls.cursor == null || ls.cursor == (target.cursor ?: selEnd)) && target.before == ls.word
     }
 
-    private fun showStrip(words: List<String>, primary: Int, source: String) {
+    private fun showStrip(words: List<String>, primary: Int, source: String, fitToWidth: Boolean = false) {
         if (replacement != null) root?.toolbar?.cancelSuggestionPress()
         replacement = null
         stripBefore = suggestionText ?: currentInputConnection?.getTextBeforeCursor(SentenceContext.READ_LIMIT, 0)?.toString()
@@ -634,7 +635,7 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
         slotDisplay = words
         emojiSlot = -1
         emailChips = emptyList()
-        root?.toolbar?.setSuggestions(words, primary)
+        root?.toolbar?.setSuggestions(words, primary, fitToWidth)
         traceStrip(source, words, primary, stripBefore)
     }
 
@@ -652,7 +653,7 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
     private var localPending: Runnable? = null
     private var qwenInput: SentenceContext.Input? = null
     private var qwenRequested: SentenceContext.Input? = null
-    private var qwenWords: List<ScoredWord> = emptyList()
+    private var qwenResult: LocalQwen.Result? = null
     private var failedInput: SentenceContext.Input? = null
     private var retryAfter = 0L
     private var stripBefore: String? = null
@@ -676,7 +677,7 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
             predictionAdapter = adapter
             cancelAiPredictions()
             qwenInput = null
-            qwenWords = emptyList()
+            qwenResult = null
             lastSwipe = null
             typingTrace()?.let(::traceConfiguration)
         }
@@ -735,8 +736,14 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
         traceStrip("status", listOf("", text, ""), -1)
     }
 
-    private fun renderLocal(input: SentenceContext.Input) =
-        renderTypingSuggestions(input.prefix, input.before, localCompletions(input))
+    private fun renderLocal(input: SentenceContext.Input): Boolean {
+        val words = localCompletions(input)
+        if (input.prefix.isNotEmpty()) return renderTypingSuggestions(input.prefix, input.before, words)
+        val prediction = qwenResult?.takeIf { qwenInput == input }
+        val mark = prediction?.let { PredictedPunctuation.best(input.before, it.candidates, it.punctuation) }
+            ?.takeIf { PredictedPunctuation.canInsertBefore(currentInputConnection?.getTextAfterCursor(1, 0)?.firstOrNull()) }
+        return renderTypingStrip("", words, "next_word", mark)
+    }
 
     private fun renderTypingSuggestions(prefix: String, before: String, modelWords: List<String> = emptyList()): Boolean {
         val suggester = if (prefix.isNotEmpty() && before.getOrNull(before.length - prefix.length - 1)?.isDigit() != true)
@@ -752,27 +759,33 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
         return renderTypingStrip(prefix, completions, if (prefix.isEmpty()) "next_word" else "completion")
     }
 
-    private fun renderTypingStrip(prefix: String, words: List<String>, source: String): Boolean {
-        if (words.isEmpty()) return false
+    private fun renderTypingStrip(prefix: String, words: List<String>, source: String, punctuation: String? = null): Boolean {
+        if (words.isEmpty() && punctuation == null) return false
         if (root?.toolbar?.suggestionTouchActive == true) {
             val round = localRound
             main.postDelayed({ if (round == localRound) updateSuggestions() }, 32)
             return true
         }
-        val cased = words.take(3).map { word ->
+        val nextWord = source == "next_word"
+        val cased = (if (nextWord) words else words.take(3)).map { word ->
             if (prefix.isEmpty() && shift != ShiftState.OFF && settings.activeLanguage == "en")
                 word.replaceFirstChar { it.uppercaseChar() }
             else word
         }
         currentWord = prefix
         typedSlot = -1
-        showStrip(listOf(cased.getOrElse(1) { "" }, cased[0], cased.getOrElse(2) { "" }), 1, source)
+        if (nextWord) {
+            val ordered = if (cased.size >= 2) listOf(cased[1], cased[0]) + cased.drop(2) else cased
+            showStrip(ordered + listOfNotNull(punctuation), minOf(cased.size, 2) - 1, source, fitToWidth = true)
+        } else {
+            showStrip(listOf(cased.getOrElse(1) { "" }, cased[0], cased.getOrElse(2) { "" }), 1, source)
+        }
         return true
     }
 
     private fun localCompletions(input: SentenceContext.Input): List<String> {
         if (qwenInput?.sameWord(input) != true) return emptyList()
-        return Suggester.modelCompletions(input.prefix, qwenWords, dictionaries[settings.activeLanguage], personalWords())
+        return Suggester.modelCompletions(input.prefix, qwenResult?.candidates.orEmpty(), dictionaries[settings.activeLanguage], personalWords())
     }
 
     private fun requestLocal(input: SentenceContext.Input) {
@@ -801,13 +814,14 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
                     put("requestId", round)
                     put("elapsedMs", result.getOrNull()?.elapsedMs)
                     put("candidates", result.getOrNull()?.let { scoredWords(it.candidates) })
+                    put("punctuation", result.getOrNull()?.let { scoredWords(it.punctuation) })
                     put("error", result.exceptionOrNull()?.javaClass?.simpleName)
                 }
                 val now = localInput() ?: return@predict
                 if (!now.sameWord(input) || cursorInsideWord()) return@predict
                 result.onSuccess { output ->
                     qwenInput = input
-                    qwenWords = output.candidates
+                    qwenResult = output
                     PredictionStats.time("qwen", output.elapsedMs)
                     val rendered = renderLocal(now)
                     if (now.prefix != input.prefix) requestLocal(now)
@@ -906,7 +920,7 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
         }
         if (input.context.isBlank() && input.prefix.isEmpty()) { cancelAiPredictions(); clearStrip(); return }
         if (input.prefix.isEmpty() && !settings.nextWords) { cancelAiPredictions(); clearStrip(); return }
-        if (qwenInput?.sameWord(input) == false) { qwenInput = null; qwenWords = emptyList() }
+        if (qwenInput?.sameWord(input) == false) { qwenInput = null; qwenResult = null }
         if (!renderLocal(input)) {
             val model = QwenModel.selectedState
             val engine = LocalQwen.status.value
@@ -1224,7 +1238,7 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
         suggestionSpace = null
         endVoice()
         cancelAiPredictions()
-        qwenWords = emptyList()
+        qwenResult = null
         qwenInput = null
         val code = if (steps > 0) KeyEvent.KEYCODE_DPAD_RIGHT else KeyEvent.KEYCODE_DPAD_LEFT
         traceEditorAction("spacebar_cursor", KeyEvent.keyCodeToString(code)) {
@@ -1715,6 +1729,10 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
             lastSwipe = null
             return
         }
+        if (word in PredictedPunctuation.marks) {
+            commitPunctuationSuggestion(ic, word)
+            return
+        }
         val ls = lastSwipe
         val target = learningTarget(ic, captureNewWord = true)
         if (ls != null && swipeWordBeforeCursor()) {
@@ -1756,6 +1774,29 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
         return committed
     }
 
+    private fun commitPunctuationSuggestion(ic: InputConnection, mark: String) {
+        val target = editorTarget(ic, limit = 80, afterLimit = 80)
+        if (target == null || (target.cursor != null && target.cursor != selEnd) ||
+            !PredictedPunctuation.followsWord(target.before) ||
+            !PredictedPunctuation.canInsertBefore(target.after?.firstOrNull())) {
+            updateSuggestions()
+            return
+        }
+        val inserted = "$mark "
+        ic.beginBatchEdit()
+        try {
+            if (ic.deleteSurroundingText(1, 0)) {
+                if (ic.commitText(inserted, 1)) trackLearningEdit(target, inserted, deleteBefore = 1)
+                else ic.commitText(" ", 1)
+            }
+        } finally {
+            ic.endBatchEdit()
+        }
+        lastSpaceTime = 0
+        updateAutoShift()
+        updateSuggestions()
+    }
+
     private fun replaceSuggestionSpace(ic: InputConnection, punctuation: String): Boolean {
         val space = suggestionSpace ?: return false
         suggestionSpace = null
@@ -1776,6 +1817,7 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
         if (replacement != null) return
         if (sprinkle != null) return
         val word = slotWords.getOrNull(index)?.takeIf { it.isNotEmpty() } ?: return
+        if (word in PredictedPunctuation.marks) return
         typingTrace()?.event("suggestion_long_pressed") { put("index", index); put("word", word) }
         val norm = Dictionary.normalize(word)
         val inDict = dictionaries[settings.activeLanguage]?.contains(norm) == true

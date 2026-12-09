@@ -1,6 +1,7 @@
 #include <jni.h>
 #include <llama.h>
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -16,8 +17,8 @@ namespace {
 std::atomic<int64_t> generation{0};
 std::once_flag initialized;
 constexpr int BEAM = 4;
-constexpr int PREDICTION_LIMIT = 3;
 constexpr int MAX_CANDIDATES = 32;
+constexpr std::array<char, 2> PREDICTION_MARKS{',', '.'};
 
 // JNI modified UTF-8 is not UTF-8: convert surrogate pairs before passing editor text to the model.
 std::string utf8(JNIEnv * env, jstring value) {
@@ -118,6 +119,7 @@ struct Engine {
     const llama_vocab * vocab = nullptr;
     std::vector<std::string> pieces;
     std::vector<int> boundary_tokens;
+    std::array<std::vector<int>, PREDICTION_MARKS.size()> punctuation_tokens;
     std::vector<llama_token> cached;
     std::vector<float> root_logits;
     int threads;
@@ -146,6 +148,13 @@ struct Engine {
             if (length > 0) pieces[i].assign(buffer, length);
             if (llama_vocab_is_eog(vocab, i) || (!pieces[i].empty() && delimiter(static_cast<unsigned char>(pieces[i][0]))))
                 boundary_tokens.push_back(i);
+            const auto & piece = pieces[i];
+            // Count a mark followed by whitespace, but exclude ellipses, decimals, and URLs.
+            if (!piece.empty() && (piece.size() == 1 || space(piece[1]))) {
+                for (size_t j = 0; j < PREDICTION_MARKS.size(); ++j) {
+                    if (piece.front() == PREDICTION_MARKS[j]) punctuation_tokens[j].push_back(i);
+                }
+            }
         }
     }
     ~Engine() { if (context) llama_free(context); }
@@ -243,20 +252,32 @@ struct Engine {
     }
 
     struct Node { std::string raw; double score; int seq; int parent; llama_token token; };
-    std::vector<std::pair<std::string, double>> predict(const std::string & text, const std::string & typed, int64_t ticket) {
+    std::vector<std::pair<std::string, double>> predict(const std::string & text, const std::string & typed,
+            int64_t ticket, size_t limit, double * punctuation) {
         prepare(text, ticket);
         const std::string prefix = folded(typed);
         const bool need_space = !text.empty();
+        const size_t first_beam = std::max<size_t>(BEAM, limit);
+        const double root_total = log_sum(root_logits.data(), vocabulary);
+        if (punctuation) {
+            for (size_t i = 0; i < punctuation_tokens.size(); ++i) {
+                double mass = 0;
+                for (int token : punctuation_tokens[i]) mass += std::exp(double(root_logits[token]) - root_total);
+                punctuation[i] = std::log(mass);
+            }
+        }
         std::unordered_map<std::string, std::pair<std::string, double>> completed;
         std::vector<Node> live{{"", 0.0, 0, 0, 0}};
         std::vector<std::vector<float>> logits{root_logits};
         for (int depth = 0; depth < 6 && !live.empty(); ++depth) {
             check();
+            // Score more distinct starts for the strip. Keep deeper word extensions bounded.
+            const size_t beam = depth == 0 ? first_beam : BEAM;
             std::vector<Node> next;
             for (size_t index = 0; index < live.size(); ++index) {
                 const Node & node = live[index];
                 const float * distribution = logits[index].data();
-                const double total = log_sum(distribution, vocabulary);
+                const double total = depth == 0 ? root_total : log_sum(distribution, vocabulary);
                 auto word = word_from(node.raw, need_space);
                 if (!word.text.empty() && word.unicode_complete && starts(folded(word.text), prefix)) {
                     const double score = node.score + boundary_log_probability(distribution, total);
@@ -269,7 +290,7 @@ struct Engine {
                 for (int token = 0; token < vocabulary; ++token) {
                     if (pieces[token].empty() || llama_vocab_is_eog(vocab, token)) continue;
                     const double score = node.score + distribution[token] - total;
-                    if (options.size() >= BEAM && score <= options.back().score) continue;
+                    if (options.size() >= beam && score <= options.back().score) continue;
                     const auto raw = node.raw + pieces[token];
                     const auto candidate = word_from(raw, need_space);
                     if (!candidate.valid || (candidate.text.empty() && depth > 0)) continue;
@@ -283,14 +304,14 @@ struct Engine {
                     if (candidate.complete) continue;
                     options.push_back({raw, score, 0, node.seq, token});
                     std::sort(options.begin(), options.end(), [](const Node & a, const Node & b) { return a.score > b.score; });
-                    if (options.size() > BEAM) options.resize(BEAM);
+                    if (options.size() > beam) options.resize(beam);
                 }
                 next.insert(next.end(), options.begin(), options.end());
             }
             std::sort(next.begin(), next.end(), [](const Node & a, const Node & b) { return a.score > b.score; });
-            if (next.size() > BEAM) next.resize(BEAM);
+            if (next.size() > beam) next.resize(beam);
             if (next.empty()) break;
-            const int first_seq = depth % 2 == 0 ? 1 : BEAM + 1;
+            const int first_seq = depth % 2 == 0 ? 1 : first_beam + 1;
             auto batch = llama_batch_init(next.size(), 0, 1);
             batch.n_tokens = next.size();
             for (size_t i = 0; i < next.size(); ++i) {
@@ -309,18 +330,18 @@ struct Engine {
             }
             llama_batch_free(batch);
             live = std::move(next);
-            if (completed.size() >= PREDICTION_LIMIT) {
+            if (completed.size() >= limit) {
                 std::vector<double> scores;
                 for (const auto & item : completed) scores.push_back(item.second.second);
                 std::sort(scores.begin(), scores.end(), std::greater<double>());
-                if (live.front().score < scores[PREDICTION_LIMIT - 1]) break;
+                if (live.front().score < scores[limit - 1]) break;
             }
         }
         branches_clear(); check();
         std::vector<std::pair<std::string, double>> ranked;
         for (const auto & item : completed) ranked.push_back(item.second);
         std::sort(ranked.begin(), ranked.end(), [](const auto & a, const auto & b) { return a.second > b.second; });
-        if (ranked.size() > PREDICTION_LIMIT) ranked.resize(PREDICTION_LIMIT);
+        if (ranked.size() > limit) ranked.resize(limit);
         return ranked;
     }
 
@@ -393,12 +414,17 @@ extern "C" JNIEXPORT void JNICALL Java_com_yboard_keyboard_local_QwenNative_clea
 extern "C" JNIEXPORT void JNICALL Java_com_yboard_keyboard_local_QwenNative_prepare(JNIEnv * env, jobject, jlong handle, jstring text, jlong ticket) {
     try { engine(handle)->prepare(utf8(env, text), ticket); } catch (const std::exception & error) { if (handle) engine(handle)->reset(); fail(env, error); }
 }
-extern "C" JNIEXPORT jobjectArray JNICALL Java_com_yboard_keyboard_local_QwenNative_predict(JNIEnv * env, jobject, jlong handle, jstring text, jstring prefix, jlong ticket, jdoubleArray scores) {
+extern "C" JNIEXPORT jobjectArray JNICALL Java_com_yboard_keyboard_local_QwenNative_predict(JNIEnv * env, jobject, jlong handle, jstring text, jstring prefix, jlong ticket, jdoubleArray scores, jdoubleArray punctuation) {
     try {
-        if (env->GetArrayLength(scores) < PREDICTION_LIMIT) throw std::invalid_argument("Prediction score buffer too small");
-        auto words = engine(handle)->predict(utf8(env, text), utf8(env, prefix), ticket);
+        const auto limit = env->GetArrayLength(scores);
+        if (limit < 1 || limit > MAX_CANDIDATES / 2) throw std::invalid_argument("Invalid prediction score buffer size");
+        std::array<jdouble, PREDICTION_MARKS.size()> mark_scores;
+        if (punctuation && env->GetArrayLength(punctuation) != static_cast<jsize>(mark_scores.size()))
+            throw std::invalid_argument("Invalid punctuation score buffer size");
+        auto words = engine(handle)->predict(utf8(env, text), utf8(env, prefix), ticket, limit,
+            punctuation ? mark_scores.data() : nullptr);
         auto result = env->NewObjectArray(words.size(), env->FindClass("java/lang/String"), nullptr);
-        jdouble probabilities[PREDICTION_LIMIT];
+        std::vector<jdouble> probabilities(words.size());
         for (size_t i = 0; i < words.size(); ++i) {
             const auto & [word, probability] = words[i];
             auto value = env->NewStringUTF(word.c_str());
@@ -406,7 +432,8 @@ extern "C" JNIEXPORT jobjectArray JNICALL Java_com_yboard_keyboard_local_QwenNat
             env->DeleteLocalRef(value);
             probabilities[i] = probability;
         }
-        env->SetDoubleArrayRegion(scores, 0, words.size(), probabilities);
+        if (!words.empty()) env->SetDoubleArrayRegion(scores, 0, words.size(), probabilities.data());
+        if (punctuation) env->SetDoubleArrayRegion(punctuation, 0, mark_scores.size(), mark_scores.data());
         return result;
     } catch (const std::exception & error) { if (handle) engine(handle)->reset(); fail(env, error); return nullptr; }
 }

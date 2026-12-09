@@ -51,6 +51,12 @@ need support from the typed capitalization. Word scores include a word-boundary
 probability to distinguish complete words from partial tokens. Suggestions remain stable
 while the strip is pressed. Cold model loading is slower than warm inference.
 
+After a completed word, the model returns up to six word candidates and scores a
+comma and a period. The strip fits the strongest suggestions into the available
+width at the usual text size. When a mark is likely, it can appear alongside the
+words. Tapping it attaches the mark to the preceding word and leaves a space for
+continued typing.
+
 Swipe geometry and the existing lexicon supply up to 24 plausible matches without
 frequency scores. The model evaluates their conditional word probabilities against the
 sentence in a shared-context batch. The final score combines that model probability

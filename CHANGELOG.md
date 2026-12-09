@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.26.0
+
+- Added tappable comma and period suggestions when the on-device model predicts them after a word.
+- Fitted next-word suggestions to the available space so short words can leave room for an extra suggestion.
+
 ## 1.25.0
 
 - Added opt-in encrypted draft sync for WhatsApp and ChatGPT/Codex on Android.
