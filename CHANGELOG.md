@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.26.1
+
+- Enabled automatic Personal Gemma updates over Wi-Fi while the phone is running on battery.
+
 ## 1.26.0
 
 - Added tappable comma and period suggestions when the on-device model predicts them after a word.

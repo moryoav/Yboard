@@ -212,7 +212,7 @@ private fun PersonalGemmaSection(catalog: QwenModel.Catalog) {
             sync.capture, enabled = personal.signedIn || sync.capture,
         ) { TrainingSync.setCapture(it) }
         SwitchRow(
-            "Automatic model updates", "Check for a new adapter while charging on Wi-Fi",
+            "Automatic model updates", "Check for a new adapter daily on Wi-Fi",
             sync.modelUpdates, enabled = personal.signedIn || sync.modelUpdates,
         ) { TrainingSync.setModelUpdates(it) }
         if (sync.active || sync.pending > 0) {

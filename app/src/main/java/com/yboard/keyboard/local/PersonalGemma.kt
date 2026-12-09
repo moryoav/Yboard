@@ -187,23 +187,41 @@ internal object PersonalGemma {
         }
     }.build()
 
-    @MainThread fun syncDaily(client: OkHttpClient, running: () -> Boolean, completed: (Boolean) -> Unit): Boolean {
-        if (!TrainingSync.state.value.active || state.value.busy) return false
+    @MainThread fun syncDaily(
+        task: TrainingSyncJob.Task,
+        client: OkHttpClient,
+        running: () -> Boolean,
+        completed: (Boolean) -> Unit,
+    ): Boolean {
         if (!access.signedIn) {
             TrainingSync.status("Sign in with email to resume daily sync.")
             return false
         }
+        if (state.value.busy) {
+            // Another job or a manual action is using the shared sign-in and model files.
+            main.post { completed(true) }
+            return true
+        }
         val previous = state.value.installed
         mutable.update { it.copy(busy = true, error = null) }
         worker.execute {
-            val upload = runCatching { TrainingSync.upload(client, { refresh -> access.accessToken(client, refresh) }, running) }
-            val update = if (running() && access.signedIn && TrainingSync.state.value.modelUpdates) {
-                runCatching { receiveSignedIn(client, previous) }
-            } else null
+            val result = runCatching {
+                if (!running() || !task.enabled(TrainingSync.state.value)) return@runCatching null
+                when (task) {
+                    TrainingSyncJob.Task.UPLOAD_DRAFTS -> {
+                        TrainingSync.upload(client, { refresh -> access.accessToken(client, refresh) }, running)
+                        null
+                    }
+                    TrainingSyncJob.Task.UPDATE_MODEL -> receiveSignedIn(client, previous)
+                }
+            }
             main.post {
-                if (update?.isSuccess == true) applyDownload(previous, update.getOrNull(), report = false)
-                else mutable.update { it.copy(signedIn = access.signedIn, busy = false) }
-                val failed = upload.isFailure || update?.isFailure == true
+                if (task == TrainingSyncJob.Task.UPDATE_MODEL && result.isSuccess) {
+                    applyDownload(previous, result.getOrNull(), report = false)
+                } else {
+                    mutable.update { it.copy(signedIn = access.signedIn, busy = false) }
+                }
+                val failed = result.isFailure
                 if (running() && failed) {
                     TrainingSync.status(if (access.signedIn) "Daily sync will retry when Android schedules it."
                         else "Sign in with email to resume daily sync.")

@@ -86,4 +86,5 @@ Automatic training checks for 50 new distinct training drafts and six reserved d
 It trains a fresh adapter from the accumulated corpus and samples older and newer drafts when
 the pool exceeds the step budget. The exported adapter must improve held-out next-word scores
 for at least one app and match or improve the other before it can replace the current model.
-Enable **Automatic model updates** in Yboard to fetch newly published adapters on the daily job.
+Enable **Automatic model updates** in Yboard to fetch newly published adapters daily on Wi-Fi,
+including when the device is running on battery.

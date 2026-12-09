@@ -1,6 +1,7 @@
 package com.yboard.keyboard
 
 import android.app.Instrumentation
+import android.app.job.JobScheduler
 import android.text.InputType
 import android.text.Selection
 import android.text.SpannableStringBuilder
@@ -11,6 +12,8 @@ import android.view.inputmethod.ExtractedText
 import android.view.inputmethod.ExtractedTextRequest
 import com.yboard.keyboard.ime.TrainingDraftCapture
 import com.yboard.keyboard.local.TrainingDraftStore
+import com.yboard.keyboard.local.TrainingSync
+import com.yboard.keyboard.local.TrainingSyncJob.Task
 import java.io.File
 import java.util.UUID
 
@@ -75,6 +78,27 @@ internal object TrainingDraftChecks {
             enabled = false
             capture.finish()
             check(drafts.size == 1)
+
+            val previous = TrainingSync.state.value
+            val scheduler = test.targetContext.getSystemService(JobScheduler::class.java)
+            try {
+                TrainingSync.setCapture(false)
+                TrainingSync.setModelUpdates(true)
+                val update = checkNotNull(scheduler.getPendingJob(Task.UPDATE_MODEL.id))
+                check(!update.isRequireCharging && update.isPersisted && update.isPeriodic)
+                check(scheduler.getPendingJob(Task.UPLOAD_DRAFTS.id) == null)
+
+                TrainingSync.setCapture(true)
+                check(checkNotNull(scheduler.getPendingJob(Task.UPLOAD_DRAFTS.id)).isRequireCharging)
+                check(scheduler.getPendingJob(Task.UPDATE_MODEL.id) == update)
+
+                TrainingSync.setModelUpdates(false)
+                check(scheduler.getPendingJob(Task.UPDATE_MODEL.id) == null)
+                check(scheduler.getPendingJob(Task.UPLOAD_DRAFTS.id) != null)
+            } finally {
+                TrainingSync.setCapture(previous.capture)
+                TrainingSync.setModelUpdates(previous.modelUpdates)
+            }
         }
 
         val name = "training-test-${UUID.randomUUID()}.sqlite3"
@@ -100,6 +124,6 @@ internal object TrainingDraftChecks {
         } finally {
             android.database.sqlite.SQLiteDatabase.deleteDatabase(file)
         }
-        return "Verified app scope, private fields, corrected drafts, opt-out, and encrypted restart-safe acknowledgements"
+        return "Verified draft privacy, encrypted acknowledgements, and independent charging requirements"
     }
 }
