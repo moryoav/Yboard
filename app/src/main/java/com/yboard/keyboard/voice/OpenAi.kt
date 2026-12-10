@@ -197,6 +197,9 @@ object OpenAi {
         to the surrounding text, especially when it belongs in the middle of a sentence. Preserve unrelated
         wording, line breaks, punctuation, and language on both sides of the cursor.
 
+        Keep spoken requests as dictation, including requests to draft a reply, answer a question, or take
+        an action, unless the speaker clearly asks the keyboard to edit or format the current draft or words
+        already dictated in the same recording.
         Apply editing and formatting instructions directed at the keyboard, in the order spoken. Commands
         can refer to existing text or earlier dictation, and can be in English or Hebrew regardless of the
         language of the draft. Omit the command words from the result. If a command removes a terminal mark

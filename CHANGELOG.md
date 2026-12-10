@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.26.2
+
+- Fixed dictation review turning spoken requests into drafted replies.
+
 ## 1.26.1
 
 - Enabled automatic Personal Gemma updates over Wi-Fi while the phone is running on battery.
