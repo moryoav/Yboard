@@ -11,8 +11,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -166,6 +168,8 @@ private fun PersonalGemmaSection(catalog: QwenModel.Catalog) {
     val base = QwenModel.Variant.GEMMA
     val baseReady = catalog[base].ready && !QwenModel.requiresTerms(base)
     val active = personal.enabled && catalog.selected == base
+    val checkingModel = personal.busy && !sync.uploading
+    val showDrafts = sync.capture || sync.pending > 0
     var editKey by remember { mutableStateOf(false) }
     Section("Personal Gemma", searchable = true) {
         Column(
@@ -175,14 +179,14 @@ private fun PersonalGemmaSection(catalog: QwenModel.Catalog) {
             Text(
                 when {
                     personal.signingIn -> "Connecting to Cloudflare…"
-                    personal.busy -> "Checking for your personal model…"
+                    checkingModel -> "Checking for your personal model…"
                     personal.installed != null -> "Downloaded · ${personal.installed?.createdAt.toString().take(10)}"
                     else -> "Download a model trained on your typing. Requires Gemma 3 270M Base."
                 },
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            if (personal.busy) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            if (checkingModel) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
             personal.error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium) }
             personal.message?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
             if (personal.signedIn) {
@@ -208,19 +212,36 @@ private fun PersonalGemmaSection(catalog: QwenModel.Catalog) {
             ) { PersonalGemma.setEnabled(it) }
         }
         SwitchRow(
-            "Sync training drafts", "Sync encrypted WhatsApp and ChatGPT/Codex drafts while charging on unmetered Wi-Fi",
+            "Sync training drafts", "Send encrypted WhatsApp and ChatGPT/Codex drafts daily",
             sync.capture, enabled = personal.signedIn || sync.capture,
         ) { TrainingSync.setCapture(it) }
+        if (showDrafts) {
+            val pending = if (sync.pending == 1) "1 draft queued" else "${sync.pending} drafts queued"
+            val status = if (sync.uploading && sync.pending > 0) "Syncing encrypted drafts…" else sync.status
+            Column(
+                Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Text(pending, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (sync.capture) {
+                    OutlinedButton(
+                        onClick = TrainingSync::syncNow,
+                        enabled = personal.signedIn && sync.pending > 0 && !sync.uploading,
+                    ) { Text("Sync drafts now") }
+                }
+                status?.let {
+                    Text(it, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        }
         SwitchRow(
             "Automatic model updates", "Check for a new adapter daily on Wi-Fi",
             sync.modelUpdates, enabled = personal.signedIn || sync.modelUpdates,
         ) { TrainingSync.setModelUpdates(it) }
-        if (sync.active || sync.pending > 0) {
-            val pending = if (sync.pending == 1) "1 draft queued" else "${sync.pending} drafts queued"
-            val status = if (sync.capture || sync.pending > 0) listOfNotNull(pending, sync.status).joinToString(" · ")
-            else sync.status.orEmpty()
-            if (status.isNotEmpty()) {
-                Text(status, modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
+        if (!showDrafts && sync.modelUpdates) {
+            sync.status?.let {
+                Text(it, modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
                     style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }

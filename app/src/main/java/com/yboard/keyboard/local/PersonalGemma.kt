@@ -187,14 +187,14 @@ internal object PersonalGemma {
         }
     }.build()
 
-    @MainThread fun syncDaily(
+    @MainThread fun runScheduledSync(
         task: TrainingSyncJob.Task,
         client: OkHttpClient,
         running: () -> Boolean,
         completed: (Boolean) -> Unit,
     ): Boolean {
         if (!access.signedIn) {
-            TrainingSync.status("Sign in with email to resume daily sync.")
+            TrainingSync.status("Sign in with email to resume sync.")
             return false
         }
         if (state.value.busy) {
@@ -204,15 +204,18 @@ internal object PersonalGemma {
         }
         val previous = state.value.installed
         val taskRunning = { running() && task.enabled(TrainingSync.state.value) }
+        val uploadingDrafts = task == TrainingSyncJob.Task.UPLOAD_DRAFTS
+        if (uploadingDrafts) TrainingSync.setUploading(true)
         mutable.update { it.copy(busy = true, error = null) }
         worker.execute {
-            val upload = if (task == TrainingSyncJob.Task.UPLOAD_DRAFTS && taskRunning()) {
+            val upload = if (uploadingDrafts && taskRunning()) {
                 runCatching { TrainingSync.upload(client, { refresh -> access.accessToken(client, refresh) }, taskRunning) }
             } else null
             val update = if (task == TrainingSyncJob.Task.UPDATE_MODEL && taskRunning()) {
                 runCatching { receiveSignedIn(client, previous) }
             } else null
             main.post {
+                if (uploadingDrafts) TrainingSync.setUploading(false)
                 if (update?.isSuccess == true) {
                     applyDownload(previous, update.getOrNull(), report = false)
                 } else {
@@ -220,8 +223,9 @@ internal object PersonalGemma {
                 }
                 val failed = upload?.isFailure == true || update?.isFailure == true
                 if (taskRunning() && failed) {
-                    TrainingSync.status(if (access.signedIn) "Daily sync will retry when Android schedules it."
-                        else "Sign in with email to resume daily sync.")
+                    TrainingSync.status(if (access.signedIn) {
+                        if (uploadingDrafts) "Draft sync will retry." else "Personal model check will retry."
+                    } else "Sign in with email to resume sync.")
                 }
                 completed(taskRunning() && access.signedIn && (failed || upload?.getOrNull() == true))
             }

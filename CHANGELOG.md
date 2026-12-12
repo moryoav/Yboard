@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.26.4
+
+- Allowed daily Personal Gemma draft sync over any internet connection, including mobile data on battery power.
+- Added a Sync drafts now button and upload status in Personal Gemma settings.
+
 ## 1.26.3
 
 - Fixed Personal Gemma draft sync so pending receipts retry between daily uploads and queued batches can sync in the same session.

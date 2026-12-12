@@ -14,6 +14,7 @@ import android.view.inputmethod.ExtractedTextRequest
 import com.yboard.keyboard.ime.TrainingDraftCapture
 import com.yboard.keyboard.local.TrainingDraftStore
 import com.yboard.keyboard.local.TrainingSync
+import com.yboard.keyboard.local.TrainingSyncJob
 import com.yboard.keyboard.local.TrainingSyncJob.Task
 import java.io.File
 import java.util.UUID
@@ -91,17 +92,30 @@ internal object TrainingDraftChecks {
                 TrainingSync.setModelUpdates(true)
                 val update = checkNotNull(scheduler.getPendingJob(Task.UPDATE_MODEL.id))
                 check(!update.isRequireCharging && update.isPersisted && update.isPeriodic)
+                check(scheduler.getPendingJob(Task.DAILY_DRAFTS.id) == null)
                 check(scheduler.getPendingJob(Task.UPLOAD_DRAFTS.id) == null)
 
                 TrainingSync.setCapture(true)
-                val upload = checkNotNull(scheduler.getPendingJob(Task.UPLOAD_DRAFTS.id))
-                check(upload.isRequireCharging && upload.flexMillis == upload.intervalMillis)
-                check(upload.backoffPolicy == JobInfo.BACKOFF_POLICY_LINEAR)
+                val daily = checkNotNull(scheduler.getPendingJob(Task.DAILY_DRAFTS.id))
+                check(!daily.isRequireCharging && daily.isPeriodic && daily.flexMillis == daily.intervalMillis)
+                check(daily.networkType == JobInfo.NETWORK_TYPE_ANY)
                 check(scheduler.getPendingJob(Task.UPDATE_MODEL.id) == update)
+
+                check(TrainingSyncJob.requestUpload(test.targetContext, immediate = true))
+                val upload = checkNotNull(scheduler.getPendingJob(Task.UPLOAD_DRAFTS.id))
+                check(!upload.isRequireCharging && upload.isPersisted && !upload.isPeriodic)
+                check(upload.networkType == JobInfo.NETWORK_TYPE_ANY)
+                check(upload.backoffPolicy == JobInfo.BACKOFF_POLICY_LINEAR)
+                check(TrainingSyncJob.requestUpload(test.targetContext))
+                check(scheduler.getPendingJob(Task.UPLOAD_DRAFTS.id) == upload)
+                check(scheduler.getPendingJob(Task.DAILY_DRAFTS.id) == daily)
 
                 TrainingSync.setModelUpdates(false)
                 check(scheduler.getPendingJob(Task.UPDATE_MODEL.id) == null)
                 check(scheduler.getPendingJob(Task.UPLOAD_DRAFTS.id) != null)
+                TrainingSync.setCapture(false)
+                check(scheduler.getPendingJob(Task.DAILY_DRAFTS.id) == null)
+                check(scheduler.getPendingJob(Task.UPLOAD_DRAFTS.id) == null)
             } finally {
                 TrainingSync.setCapture(previous.capture)
                 TrainingSync.setModelUpdates(previous.modelUpdates)
@@ -134,7 +148,7 @@ internal object TrainingDraftChecks {
         } finally {
             android.database.sqlite.SQLiteDatabase.deleteDatabase(file)
         }
-        return "Verified draft privacy, receipt retries, and clearing a 105-draft backlog across two batches"
+        return "Verified daily and manual sync on any network, draft privacy, and receipt retries for a 105-draft backlog"
     }
 
     private fun checkBacklog(store: TrainingDraftStore, app: String) {

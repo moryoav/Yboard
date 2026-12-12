@@ -20,11 +20,12 @@ import okhttp3.OkHttpClient
 
 class TrainingSyncJob : JobService() {
     internal enum class Task(val id: Int) {
-        UPLOAD_DRAFTS(482),
-        UPDATE_MODEL(483);
+        DAILY_DRAFTS(482),
+        UPDATE_MODEL(483),
+        UPLOAD_DRAFTS(484);
 
         fun enabled(state: TrainingSync.State): Boolean = when (this) {
-            UPLOAD_DRAFTS -> state.capture
+            DAILY_DRAFTS, UPLOAD_DRAFTS -> state.capture
             UPDATE_MODEL -> state.modelUpdates
         }
     }
@@ -35,19 +36,20 @@ class TrainingSyncJob : JobService() {
     override fun onStartJob(params: JobParameters): Boolean {
         val task = Task.entries.firstOrNull { it.id == params.jobId } ?: return false
         if (!task.enabled(TrainingSync.state.value)) return false
+        if (task == Task.DAILY_DRAFTS) {
+            if (requestUpload(this)) return false
+            TrainingSync.status("Android could not start draft sync.")
+            return retry(params, task)
+        }
         val connectivity = getSystemService(ConnectivityManager::class.java)
         val network = if (Build.VERSION.SDK_INT >= 28) params.network else connectivity.activeNetwork
-        val capabilities = connectivity.getNetworkCapabilities(network)
-        if (capabilities == null || !capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
-            (task == Task.UPLOAD_DRAFTS && !capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED))) {
-            if (Build.VERSION.SDK_INT >= 28) return false
-            // Older schedulers can't wait for a specific transport. Back off and check again.
-            Handler(Looper.getMainLooper()).post { jobFinished(params, task.enabled(TrainingSync.state.value)) }
-            return true
+        if (network == null || (task == Task.UPDATE_MODEL &&
+                connectivity.getNetworkCapabilities(network)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) != true)) {
+            return retry(params, task)
         }
         val item = Work(PersonalGemma.scheduledClient(network))
         runningJobs[params.jobId] = item
-        val started = PersonalGemma.syncDaily(task, item.client, item.running::get) { retry ->
+        val started = PersonalGemma.runScheduledSync(task, item.client, item.running::get) { retry ->
             if (runningJobs[params.jobId] === item) {
                 runningJobs.remove(params.jobId)
                 jobFinished(params, retry)
@@ -55,6 +57,11 @@ class TrainingSyncJob : JobService() {
         }
         if (!started) runningJobs.remove(params.jobId)
         return started
+    }
+
+    private fun retry(params: JobParameters, task: Task): Boolean {
+        Handler(Looper.getMainLooper()).post { jobFinished(params, task.enabled(TrainingSync.state.value)) }
+        return true
     }
 
     override fun onStopJob(params: JobParameters): Boolean {
@@ -78,35 +85,49 @@ class TrainingSyncJob : JobService() {
             val scheduler = context.getSystemService(JobScheduler::class.java)
             val service = ComponentName(context, TrainingSyncJob::class.java)
             val state = TrainingSync.state.value
-            Task.entries.forEach { task -> schedule(scheduler, service, task, task.enabled(state)) }
+            scheduleDaily(scheduler, service, Task.DAILY_DRAFTS, state.capture)
+            scheduleDaily(scheduler, service, Task.UPDATE_MODEL, state.modelUpdates)
+            if (!state.capture) scheduler.cancel(Task.UPLOAD_DRAFTS.id)
         }
 
-        private fun schedule(scheduler: JobScheduler, service: ComponentName, task: Task, enabled: Boolean) {
+        // Daily sync and the settings button share a single upload job, including receipt retries.
+        fun requestUpload(context: Context, immediate: Boolean = false): Boolean {
+            val state = TrainingSync.state.value
+            if (!state.capture) return false
+            val scheduler = context.getSystemService(JobScheduler::class.java)
+            val id = Task.UPLOAD_DRAFTS.id
+            if (state.uploading || (!immediate && scheduler.getPendingJob(id) != null)) return true
+            val job = JobInfo.Builder(id, ComponentName(context, TrainingSyncJob::class.java))
+                .setPersisted(true)
+                .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
+                .setBackoffCriteria(TimeUnit.MINUTES.toMillis(2), JobInfo.BACKOFF_POLICY_LINEAR)
+            if (immediate && Build.VERSION.SDK_INT >= 31) {
+                if (scheduler.schedule(job.setExpedited(true).build()) == JobScheduler.RESULT_SUCCESS) return true
+                job.setExpedited(false)
+            }
+            return scheduler.schedule(job.build()) == JobScheduler.RESULT_SUCCESS
+        }
+
+        private fun scheduleDaily(scheduler: JobScheduler, service: ComponentName, task: Task, enabled: Boolean) {
             if (!enabled) {
                 scheduler.cancel(task.id)
                 return
             }
-            val uploadingDrafts = task == Task.UPLOAD_DRAFTS
             val day = TimeUnit.DAYS.toMillis(1)
-            val flex = if (uploadingDrafts) day else TimeUnit.HOURS.toMillis(8)
-            if (scheduler.getPendingJob(task.id)?.flexMillis == flex) return
             val job = JobInfo.Builder(task.id, service)
-                .setRequiresCharging(uploadingDrafts)
-                .setPeriodic(day, flex)
+                .setPeriodic(day, if (task == Task.DAILY_DRAFTS) day else TimeUnit.HOURS.toMillis(8))
                 .setPersisted(true)
+                .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
                 .apply {
-                    if (uploadingDrafts) setBackoffCriteria(TimeUnit.MINUTES.toMillis(2), JobInfo.BACKOFF_POLICY_LINEAR)
-                    if (Build.VERSION.SDK_INT >= 28) {
+                    if (task == Task.UPDATE_MODEL && Build.VERSION.SDK_INT >= 28) {
                         setRequiredNetwork(NetworkRequest.Builder()
                             .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
                             .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-                            .apply { if (uploadingDrafts) addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) }
                             .build())
-                    } else {
-                        setRequiredNetworkType(if (uploadingDrafts) JobInfo.NETWORK_TYPE_UNMETERED else JobInfo.NETWORK_TYPE_ANY)
                     }
                 }
                 .build()
+            if (scheduler.getPendingJob(task.id) == job) return
             if (scheduler.schedule(job) != JobScheduler.RESULT_SUCCESS) {
                 TrainingSync.status("Android could not schedule daily sync.")
             }

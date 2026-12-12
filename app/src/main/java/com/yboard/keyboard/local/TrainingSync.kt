@@ -2,6 +2,8 @@ package com.yboard.keyboard.local
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import androidx.annotation.MainThread
 import java.io.File
 import java.io.IOException
@@ -28,9 +30,8 @@ internal object TrainingSync {
         val modelUpdates: Boolean = false,
         val pending: Int = 0,
         val status: String? = null,
-    ) {
-        val active get() = capture || modelUpdates
-    }
+        val uploading: Boolean = false,
+    )
 
     private val mutable = MutableStateFlow(State())
     val state = mutable.asStateFlow()
@@ -61,6 +62,22 @@ internal object TrainingSync {
         prefs.edit().putBoolean(AUTO_MODEL, enabled).apply()
         mutable.update { it.copy(modelUpdates = enabled) }
         TrainingSyncJob.schedule(context)
+    }
+
+    @MainThread fun syncNow() {
+        val current = state.value
+        if (!current.capture || current.pending == 0 || current.uploading || !PersonalGemma.state.value.signedIn) return
+        val connectivity = context.getSystemService(ConnectivityManager::class.java)
+        val online = connectivity.getNetworkCapabilities(connectivity.activeNetwork)
+            ?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
+        status(if (online) "Starting draft sync…" else "Waiting for an internet connection.")
+        if (!TrainingSyncJob.requestUpload(context, immediate = true)) {
+            status("Android could not start draft sync. Try again.")
+        }
+    }
+
+    @MainThread fun setUploading(uploading: Boolean) {
+        mutable.update { it.copy(uploading = uploading) }
     }
 
     fun enqueue(app: String, text: String) {
@@ -96,7 +113,7 @@ internal object TrainingSync {
                     status("Unraid imported your last batch.")
                 }
                 202 -> {
-                    status("Waiting for Unraid to import your encrypted batch.")
+                    status("Waiting for Unraid to confirm your batch.")
                     return true
                 }
                 else -> throw IOException("Cloudflare declined the draft batch")
