@@ -647,8 +647,10 @@ class KeyboardView(context: Context) : View(context) {
         var pad = 0f
         var selected = 0
 
+        fun columnAt(x: Float): Int = ((x - pad) / cellW).toInt().coerceIn(0, cols - 1)
+
         fun itemAt(row: Int, col: Int): Int {
-            // Bottom row holds the first items so the most likely choice is closest to the finger.
+            // The first items are in the bottom row, closest to the held key.
             val idx = (rows - 1 - row) * cols + col
             return if (idx < items.size) idx else -1
         }
@@ -737,7 +739,6 @@ class KeyboardView(context: Context) : View(context) {
     private fun showAlternates(b: KeyBox, items: List<String>, fingerX: Float) {
         if (windowToken == null) return
         val upper = layoutDef.letters && layoutDef.language == "en" && shiftState != ShiftState.OFF
-        altView.items = if (upper) items.map { if (it.length == 1) it.uppercase() else it } else items
         altView.cols = min(items.size, 8)
         altView.rows = ceil(items.size / altView.cols.toFloat()).toInt()
         altView.cellW = max(min(b.rect.width(), dp(46f)), dp(34f))
@@ -748,8 +749,14 @@ class KeyboardView(context: Context) : View(context) {
         altLeft = (b.rect.centerX() - altView.cellW / 2f - altView.pad)
             .coerceAtMost(width - w - dp(2f)).coerceAtLeast(dp(2f))
         altTop = b.rect.top - h - dp(4f)
-        altView.selected = 0
-        updateAltSelection(fingerX, b.rect.centerY())
+        val initialColumn = altView.columnAt(fingerX - altLeft)
+        // Keep the hinted digit under the finger when the popup shifts to fit the screen.
+        val orderedItems = if (initialColumn > 0 && b.key.hint == items.first()) {
+            items.toMutableList().apply { add(initialColumn, removeAt(0)) }
+        } else items
+        altView.items = if (upper) orderedItems.map { if (it.length == 1) it.uppercase() else it } else orderedItems
+        altView.selected = initialColumn
+        altView.invalidate()
         getLocationInWindow(loc)
         try {
             altPopup.width = w.roundToInt(); altPopup.height = h.roundToInt()
@@ -761,7 +768,7 @@ class KeyboardView(context: Context) : View(context) {
 
     private fun updateAltSelection(x: Float, y: Float) {
         val av = altView
-        val col = ((x - altLeft - av.pad) / av.cellW).toInt().coerceIn(0, av.cols - 1)
+        val col = av.columnAt(x - altLeft)
         val row = ((y - altTop - av.pad) / av.cellH).toInt().coerceIn(0, av.rows - 1)
         var idx = av.itemAt(row, col)
         if (idx < 0) idx = av.itemAt(av.rows - 1, col)

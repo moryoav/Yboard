@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.26.5
+
+- Fixed top-row long presses to select the digit by default when the number row is off.
+
 ## 1.26.4
 
 - Allowed daily Personal Gemma draft sync over any internet connection, including mobile data on battery power.
