@@ -86,13 +86,16 @@ class TrainingSyncJob : JobService() {
                 scheduler.cancel(task.id)
                 return
             }
-            if (scheduler.getPendingJob(task.id) != null) return
             val uploadingDrafts = task == Task.UPLOAD_DRAFTS
+            val day = TimeUnit.DAYS.toMillis(1)
+            val flex = if (uploadingDrafts) day else TimeUnit.HOURS.toMillis(8)
+            if (scheduler.getPendingJob(task.id)?.flexMillis == flex) return
             val job = JobInfo.Builder(task.id, service)
                 .setRequiresCharging(uploadingDrafts)
-                .setPeriodic(TimeUnit.DAYS.toMillis(1), TimeUnit.HOURS.toMillis(8))
+                .setPeriodic(day, flex)
                 .setPersisted(true)
                 .apply {
+                    if (uploadingDrafts) setBackoffCriteria(TimeUnit.MINUTES.toMillis(2), JobInfo.BACKOFF_POLICY_LINEAR)
                     if (Build.VERSION.SDK_INT >= 28) {
                         setRequiredNetwork(NetworkRequest.Builder()
                             .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)

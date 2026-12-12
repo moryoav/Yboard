@@ -78,32 +78,52 @@ internal object TrainingSync {
         }
     }
 
-    fun upload(client: OkHttpClient, accessToken: (Boolean) -> String, running: () -> Boolean) {
-        if (!state.value.capture || !running()) return
-        val batch = store.nextBatch() ?: return
-        val body = batch.envelope.toRequestBody("application/octet-stream".toMediaType())
-        repeat(2) { attempt ->
-            if (!state.value.capture || !running()) return
-            val request = Request.Builder().url(INBOX + batch.id)
-                .header("Accept", "application/json")
-                .header("Authorization", "Bearer ${accessToken(attempt > 0)}")
-                .put(body).build()
-            val code = client.newCall(request).execute().use { it.code }
-            when (code) {
+    // A batch stays queued until Unraid's receipt. Android retries ahead of the next daily upload.
+    fun upload(
+        client: OkHttpClient,
+        accessToken: (Boolean) -> String,
+        running: () -> Boolean,
+        queue: TrainingDraftStore = store,
+    ): Boolean {
+        repeat(4) {
+            if (!running()) return false
+            val batch = queue.nextBatch() ?: return false
+            when (sendBatch(batch, client, accessToken, running)) {
+                null -> return false
                 200 -> {
-                    store.acknowledge(batch)
-                    updateCount()
+                    queue.acknowledge(batch)
+                    if (queue === store) updateCount()
                     status("Unraid imported your last batch.")
-                    return
                 }
                 202 -> {
                     status("Waiting for Unraid to import your encrypted batch.")
-                    return
+                    return true
                 }
-                401 -> if (attempt > 0) throw PersonalGemmaAccess.SignInProblem("Sign in again to sync drafts.")
                 else -> throw IOException("Cloudflare declined the draft batch")
             }
         }
+        return queue.count() > 0
+    }
+
+    private fun sendBatch(
+        batch: TrainingDraftStore.Batch,
+        client: OkHttpClient,
+        accessToken: (Boolean) -> String,
+        running: () -> Boolean,
+    ): Int? {
+        val body = batch.envelope.toRequestBody("application/octet-stream".toMediaType())
+        repeat(2) { attempt ->
+            if (!running()) return null
+            val token = accessToken(attempt > 0)
+            if (!running()) return null
+            val request = Request.Builder().url(INBOX + batch.id)
+                .header("Accept", "application/json")
+                .header("Authorization", "Bearer $token")
+                .put(body).build()
+            val code = client.newCall(request).execute().use { it.code }
+            if (code != 401) return code
+        }
+        throw PersonalGemmaAccess.SignInProblem("Sign in again to sync drafts.")
     }
 
     fun status(message: String) {

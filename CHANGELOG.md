@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.26.3
+
+- Fixed Personal Gemma draft sync so pending receipts retry between daily uploads and queued batches can sync in the same session.
+
 ## 1.26.2
 
 - Fixed dictation review turning spoken requests into drafted replies.

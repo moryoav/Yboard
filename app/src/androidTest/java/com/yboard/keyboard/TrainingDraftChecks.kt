@@ -1,6 +1,7 @@
 package com.yboard.keyboard
 
 import android.app.Instrumentation
+import android.app.job.JobInfo
 import android.app.job.JobScheduler
 import android.text.InputType
 import android.text.Selection
@@ -16,6 +17,10 @@ import com.yboard.keyboard.local.TrainingSync
 import com.yboard.keyboard.local.TrainingSyncJob.Task
 import java.io.File
 import java.util.UUID
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
 
 internal object TrainingDraftChecks {
     fun run(test: Instrumentation): String {
@@ -89,7 +94,9 @@ internal object TrainingDraftChecks {
                 check(scheduler.getPendingJob(Task.UPLOAD_DRAFTS.id) == null)
 
                 TrainingSync.setCapture(true)
-                check(checkNotNull(scheduler.getPendingJob(Task.UPLOAD_DRAFTS.id)).isRequireCharging)
+                val upload = checkNotNull(scheduler.getPendingJob(Task.UPLOAD_DRAFTS.id))
+                check(upload.isRequireCharging && upload.flexMillis == upload.intervalMillis)
+                check(upload.backoffPolicy == JobInfo.BACKOFF_POLICY_LINEAR)
                 check(scheduler.getPendingJob(Task.UPDATE_MODEL.id) == update)
 
                 TrainingSync.setModelUpdates(false)
@@ -119,11 +126,32 @@ internal object TrainingDraftChecks {
                 val retry = checkNotNull(store.nextBatch())
                 check(retry.id == first.id && retry.envelope.contentEquals(first.envelope))
                 store.acknowledge(retry)
-                check(store.count() == 1 && store.nextBatch()?.id != first.id)
+                val next = checkNotNull(store.nextBatch())
+                check(store.count() == 1 && next.id != first.id)
+                store.acknowledge(next)
+                checkBacklog(store, app)
             }
         } finally {
             android.database.sqlite.SQLiteDatabase.deleteDatabase(file)
         }
-        return "Verified draft privacy, encrypted acknowledgements, and independent charging requirements"
+        return "Verified draft privacy, receipt retries, and clearing a 105-draft backlog across two batches"
+    }
+
+    private fun checkBacklog(store: TrainingDraftStore, app: String) {
+        repeat(105) { number -> store.append(app, "Synthetic training draft number $number") }
+        val ids = mutableListOf<String>()
+        val replies = listOf(202, 200, 202, 200)
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            val request = chain.request()
+            ids.add(request.url.pathSegments.last())
+            Response.Builder().request(request).protocol(Protocol.HTTP_1_1)
+                .code(replies[ids.lastIndex]).message("Test response").body("".toResponseBody()).build()
+        }.build()
+        fun sync() = TrainingSync.upload(client, { "test-token" }, { true }, store)
+
+        check(sync() && store.count() == 105 && ids.size == 1)
+        check(sync() && store.count() == 5 && ids.size == 3)
+        check(!sync() && store.count() == 0 && ids.size == 4)
+        check(ids[0] == ids[1] && ids[2] == ids[3] && ids[0] != ids[2])
     }
 }

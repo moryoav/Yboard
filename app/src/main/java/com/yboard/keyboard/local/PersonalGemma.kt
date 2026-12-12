@@ -203,30 +203,27 @@ internal object PersonalGemma {
             return true
         }
         val previous = state.value.installed
+        val taskRunning = { running() && task.enabled(TrainingSync.state.value) }
         mutable.update { it.copy(busy = true, error = null) }
         worker.execute {
-            val result = runCatching {
-                if (!running() || !task.enabled(TrainingSync.state.value)) return@runCatching null
-                when (task) {
-                    TrainingSyncJob.Task.UPLOAD_DRAFTS -> {
-                        TrainingSync.upload(client, { refresh -> access.accessToken(client, refresh) }, running)
-                        null
-                    }
-                    TrainingSyncJob.Task.UPDATE_MODEL -> receiveSignedIn(client, previous)
-                }
-            }
+            val upload = if (task == TrainingSyncJob.Task.UPLOAD_DRAFTS && taskRunning()) {
+                runCatching { TrainingSync.upload(client, { refresh -> access.accessToken(client, refresh) }, taskRunning) }
+            } else null
+            val update = if (task == TrainingSyncJob.Task.UPDATE_MODEL && taskRunning()) {
+                runCatching { receiveSignedIn(client, previous) }
+            } else null
             main.post {
-                if (task == TrainingSyncJob.Task.UPDATE_MODEL && result.isSuccess) {
-                    applyDownload(previous, result.getOrNull(), report = false)
+                if (update?.isSuccess == true) {
+                    applyDownload(previous, update.getOrNull(), report = false)
                 } else {
                     mutable.update { it.copy(signedIn = access.signedIn, busy = false) }
                 }
-                val failed = result.isFailure
-                if (running() && failed) {
+                val failed = upload?.isFailure == true || update?.isFailure == true
+                if (taskRunning() && failed) {
                     TrainingSync.status(if (access.signedIn) "Daily sync will retry when Android schedules it."
                         else "Sign in with email to resume daily sync.")
                 }
-                completed(failed && access.signedIn)
+                completed(taskRunning() && access.signedIn && (failed || upload?.getOrNull() == true))
             }
         }
         return true

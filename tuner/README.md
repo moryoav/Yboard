@@ -73,9 +73,10 @@ In **AI models → Personal Gemma**, sign in with email and turn on **Sync train
 Yboard queues drafts composed with the keyboard in WhatsApp and the ChatGPT Android app,
 including Codex. On a charging device with unmetered Wi-Fi, the daily job encrypts
 pending drafts for Unraid and sends a batch through the private `TRAINING_INBOX` Workers KV
-namespace. The phone keeps its queue until Unraid confirms import. The server deletes the
-encrypted batch after import. Unprocessed batches expire after seven days and receipts expire
-after 30 days.
+namespace. The phone keeps its queue until Unraid confirms import. Yboard retries pending receipts
+between daily uploads and can send the next batch as soon as the previous one is confirmed.
+The server deletes the encrypted batch after import. Unprocessed batches expire after seven days
+and receipts expire after 30 days.
 
 The trainer automatically imports batches when `training-private.pem` and `training-import-key`
 are present under `TUNER_DATA/secrets`. The private key must be the RSA-3072 key paired with

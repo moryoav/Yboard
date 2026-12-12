@@ -208,7 +208,7 @@ private fun PersonalGemmaSection(catalog: QwenModel.Catalog) {
             ) { PersonalGemma.setEnabled(it) }
         }
         SwitchRow(
-            "Sync training drafts", "Encrypt and sync drafts from WhatsApp and ChatGPT/Codex to Unraid",
+            "Sync training drafts", "Sync encrypted WhatsApp and ChatGPT/Codex drafts while charging on unmetered Wi-Fi",
             sync.capture, enabled = personal.signedIn || sync.capture,
         ) { TrainingSync.setCapture(it) }
         SwitchRow(
