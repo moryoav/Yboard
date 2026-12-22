@@ -32,6 +32,7 @@ import androidx.annotation.RequiresApi
 import android.widget.Toast
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
+import com.yboard.keyboard.YboardApp
 import com.yboard.keyboard.keyboard.ClipboardPanel
 import com.yboard.keyboard.keyboard.EmojiPanel
 import com.yboard.keyboard.keyboard.EmojiSearchBar
@@ -164,6 +165,7 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
 
     // Voice recording and review for the current editor.
     private var voice: VoiceTyping? = null
+    private val pendingVoiceRecording get() = (application as YboardApp).pendingVoiceRecording
     private val voiceHost = object : VoiceTyping.Host {
         override fun inputConnection() = currentInputConnection?.let { traceConnection(it, "voice") }
         override fun onVoiceUi(status: String?, level: Float, recording: Boolean) {
@@ -174,8 +176,12 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
             }
             if (status == null) {
                 voice = null
+                onPendingRecordingChanged()
                 updateSuggestions()
             }
+        }
+        override fun onPendingRecordingChanged() {
+            root?.toolbar?.setVoiceRetry(pendingVoiceRecording.isPending)
         }
         override fun showMessage(text: String) = Toast.makeText(this@YboardIME, text, Toast.LENGTH_LONG).show()
         override fun onDictated(text: String) {
@@ -238,6 +244,7 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
         r.toolbar.listener = this
         root = r
         r.apply(settings)
+        voiceHost.onPendingRecordingChanged()
         updateGesture()
         refreshLayout()
         setupWindow()
@@ -326,6 +333,7 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
         predictionFieldActive = false
         failedInput = null
         endVoice()
+        voiceHost.onPendingRecordingChanged()
         stopTrace()
         sprinkle = null
         sprinkleRound++
@@ -2132,13 +2140,18 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
             Toast.makeText(this, "Voice typing is off in password fields", Toast.LENGTH_SHORT).show()
             return
         }
+        if (pendingVoiceRecording.isSaving) {
+            toast("Still saving the recording.")
+            return
+        }
         val key = ApiKeyStore.get(this)
         if (key == null) {
             Toast.makeText(this, "Add your OpenAI key in Yboard → Voice typing", Toast.LENGTH_LONG).show()
             openApp(MainActivity.OPEN_VOICE)
             return
         }
-        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+        if (!pendingVoiceRecording.isPending &&
+            checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             Toast.makeText(this, "Allow the microphone in Yboard → Voice typing", Toast.LENGTH_LONG).show()
             openApp(MainActivity.OPEN_VOICE)
             return
@@ -2152,6 +2165,7 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
             languages = settings.voiceLanguageList,
             model = settings.aiModels[AiFeature.REVIEW],
             host = voiceHost,
+            recording = pendingVoiceRecording,
             vocabulary = settings.myWords,
             namePairs = settings.myWordPairs,
             selectionStart = selStart,

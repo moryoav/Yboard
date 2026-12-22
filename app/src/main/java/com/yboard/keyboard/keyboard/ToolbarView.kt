@@ -81,6 +81,13 @@ class ToolbarView(context: Context) : View(context) {
 
     private var voiceStatus: String? = null
     private var voiceRecording = false
+    private var voiceRetry = false
+
+    fun setVoiceRetry(available: Boolean) {
+        if (available == voiceRetry) return
+        voiceRetry = available
+        invalidate()
+    }
     private val waveform = FloatArray(21)
     private var waveformHead = 0
     private var processingProgress = 0f
@@ -330,7 +337,8 @@ class ToolbarView(context: Context) : View(context) {
             paint.color = ThemeRender.withAlpha(t.textColor, 0.15f)
             canvas.drawCircle(cx, cy, radius, paint)
         }
-        drawIcon(canvas, MIC.icon, cx, cy, min(dp(24f), slot.width), t.textColor)
+        val icon = if (voiceRetry) R.drawable.ic_retry else MIC.icon
+        drawIcon(canvas, icon, cx, cy, min(dp(24f), slot.width), t.textColor)
     }
 
     override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
@@ -341,9 +349,12 @@ class ToolbarView(context: Context) : View(context) {
             info.addAction(AccessibilityNodeInfo.AccessibilityAction(R.id.action_switch_toolbar, context.getString(label)))
         }
         if (listener != null && showsVoiceAction()) {
-            info.addAction(AccessibilityNodeInfo.AccessibilityAction(
-                R.id.action_voice_input, if (voiceRecording) "Stop recording" else "Start voice recording",
-            ))
+            val label = when {
+                voiceRecording -> "Stop recording"
+                voiceRetry -> context.getString(R.string.retry_recording)
+                else -> "Start voice recording"
+            }
+            info.addAction(AccessibilityNodeInfo.AccessibilityAction(R.id.action_voice_input, label))
         }
         if (listener != null && voiceRecording) {
             info.addAction(AccessibilityNodeInfo.AccessibilityAction(

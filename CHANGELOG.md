@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.26.6
+
+- Saved completed dictation recordings on the device before upload. Tap Retry in the microphone slot after a connection failure, processing error, or keyboard close.
+
 ## 1.26.5
 
 - Fixed top-row long presses to select the digit by default when the number row is off.

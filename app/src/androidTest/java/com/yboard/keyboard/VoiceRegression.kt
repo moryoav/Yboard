@@ -17,6 +17,7 @@ import com.yboard.keyboard.settings.ToolbarShortcut
 import com.yboard.keyboard.settings.YboardSettings
 import com.yboard.keyboard.voice.MicStream
 import com.yboard.keyboard.voice.OpenAi
+import com.yboard.keyboard.voice.PendingVoiceRecording
 import com.yboard.keyboard.voice.VoiceDispatcher
 import com.yboard.keyboard.voice.VoiceDraft
 import com.yboard.keyboard.voice.VoiceRecorder
@@ -24,6 +25,7 @@ import com.yboard.keyboard.voice.VoiceServices
 import com.yboard.keyboard.voice.VoiceTyping
 import com.yboard.keyboard.voice.Wav
 import okhttp3.Call
+import java.io.File
 import java.util.concurrent.AbstractExecutorService
 import java.util.concurrent.TimeUnit
 
@@ -31,7 +33,6 @@ internal object VoiceRegression {
     private class MainQueue : VoiceDispatcher {
         private val tasks = ArrayDeque<() -> Unit>()
         override fun post(task: () -> Unit) { tasks.addLast(task) }
-        override fun cancelAll() { tasks.clear() }
         fun drain() { while (tasks.isNotEmpty()) tasks.removeFirst()() }
     }
 
@@ -52,6 +53,7 @@ internal object VoiceRegression {
 
     private class Session(
         val input: InputConnection,
+        val recording: PendingVoiceRecording,
         var revised: String = "It costs 5000 euros.",
         private val model: AiModel = AiModels()[AiFeature.REVIEW],
     ) {
@@ -70,6 +72,7 @@ internal object VoiceRegression {
         var transcribeError: Exception? = null
         var reviewError: Exception? = null
         lateinit var microphone: MicStream.Listener
+        val openedMicrophone get() = ::microphone.isInitialized
         val wav = Wav.encode(ByteArray(4_800) { (it % 10).toByte() }, OpenAi.SAMPLE_RATE)
 
         private val services = object : VoiceServices() {
@@ -88,7 +91,8 @@ internal object VoiceRegression {
                 key: String, wav: ByteArray, languages: List<String>, context: String,
                 vocabulary: List<String>, pairs: List<Pair<String, String>>, onCall: (Call) -> Unit,
             ): String {
-                check(stopped)
+                check(stopped || !openedMicrophone)
+                check(!recording.isSaving && recording.read().contentEquals(wav))
                 check(wav.contentEquals(this@Session.wav))
                 check(languages == listOf("en", "he"))
                 transcriptions++
@@ -116,7 +120,8 @@ internal object VoiceRegression {
             }
             override fun showMessage(text: String) { errors += text }
             override fun onDictated(text: String) { applied += text }
-        }, services = services)
+            override fun onPendingRecordingChanged() = Unit
+        }, recording, services = services)
 
         fun deliverRecording() {
             microphone.onRecordingComplete(wav)
@@ -141,16 +146,25 @@ internal object VoiceRegression {
     private fun editorConnection(editor: EditText): InputConnection =
         checkNotNull(editor.onCreateInputConnection(EditorInfo()))
 
-    fun checkComposer(connection: InputConnection) {
-        val session = Session(connection)
-        session.voice.start()
-        check(session.voice.isActive)
-        session.finish()
-        check(connection.getTextBeforeCursor(100, 0).toString() == session.revised)
-        check(session.errors.isEmpty())
+    fun checkComposer(context: Context, connection: InputConnection) {
+        val recording = PendingVoiceRecording(File(context.cacheDir, "composer-voice-test.wav"))
+        recording.remove()
+        try {
+            val session = Session(connection, recording)
+            session.voice.start()
+            check(session.voice.isActive)
+            session.finish()
+            check(connection.getTextBeforeCursor(100, 0).toString() == session.revised)
+            check(session.errors.isEmpty())
+        } finally {
+            recording.remove()
+        }
     }
 
     fun run(context: Context): Int {
+        val file = File(context.cacheDir, "voice-regression-test.wav")
+        val recording = PendingVoiceRecording(file)
+        recording.remove()
         var passed = 0
         fun scenario(name: String, block: () -> Unit) {
             try {
@@ -158,11 +172,13 @@ internal object VoiceRegression {
                 passed++
             } catch (e: Throwable) {
                 throw AssertionError("$name: ${e.message}", e)
+            } finally {
+                recording.remove()
             }
         }
         scenario("Recording waits for Stop and submits once") {
             val editor = editor(context, "", 0)
-            val session = Session(editorConnection(editor))
+            val session = Session(editorConnection(editor), recording)
             session.voice.start()
             listOf(0f, 0.4f, 0f, 0.73f).forEach(session.microphone::onLevel)
             session.main.drain()
@@ -173,13 +189,14 @@ internal object VoiceRegression {
             session.voice.stop()
             session.deliverRecording()
             session.deliverRecording()
-            check(session.stages == listOf("Recording", "Transcribing…"))
+            check(session.stages == listOf("Recording", "Saving…", "Transcribing…"))
             check(editor.text.isEmpty())
             session.worker.drain()
             check(editor.text.isEmpty())
             session.main.drain()
-            check(session.stages == listOf("Recording", "Transcribing…", "Reviewing…", null))
+            check(session.stages == listOf("Recording", "Saving…", "Transcribing…", "Reviewing…", null))
             check(session.applied == listOf(session.revised))
+            check(!recording.isPending)
             check(session.transcriptions == 1 && session.reviews == 1)
             check(editor.text.toString() == session.revised && editor.selectionStart == session.revised.length)
         }
@@ -187,7 +204,7 @@ internal object VoiceRegression {
             for (useAccessibility in listOf(false, true)) {
                 val initial = "Keep this."
                 val editor = editor(context, initial, 4)
-                val session = Session(editorConnection(editor))
+                val session = Session(editorConnection(editor), recording)
                 val settings = YboardSettings()
                 val toolbar = ToolbarView(context).apply {
                     applySettings(settings.copy(toolbarShortcuts =
@@ -221,6 +238,7 @@ internal object VoiceRegression {
                 session.main.drain()
                 session.worker.drain()
                 check(session.transcriptions == 0 && session.reviews == 0)
+                check(!recording.isPending)
                 check(session.stages == listOf("Recording", null) && session.errors.isEmpty())
                 check(editor.text.toString() == initial && editor.selectionStart == 4)
             }
@@ -228,7 +246,7 @@ internal object VoiceRegression {
         scenario("Review sees both sides of a selection and the custom model") {
             val editor = editor(context, "Bring milk for tomorrow.", 10, 6)
             val choice = AiModel("gpt-6.2-sol", "low")
-            val session = Session(editorConnection(editor), "Bring bread for tomorrow.", choice)
+            val session = Session(editorConnection(editor), recording, "Bring bread for tomorrow.", choice)
             session.voice.start()
             session.finish()
             check(session.reviewedModel == choice)
@@ -238,7 +256,7 @@ internal object VoiceRegression {
         scenario("English command can remove punctuation from Hebrew") {
             val initial = "יש הרבה פתרונות מוכנים היום?"
             val editor = editor(context, initial, initial.length)
-            val session = Session(editorConnection(editor), initial.dropLast(1))
+            val session = Session(editorConnection(editor), recording, initial.dropLast(1))
             session.transcript = "Remove the question mark."
             session.voice.start()
             session.finish()
@@ -247,7 +265,7 @@ internal object VoiceRegression {
         }
         scenario("Command can clear the entire draft") {
             val editor = editor(context, "First. Second.", 14)
-            val session = Session(editorConnection(editor), "")
+            val session = Session(editorConnection(editor), recording, "")
             session.transcript = "Clear everything."
             session.voice.start()
             session.finish()
@@ -255,22 +273,23 @@ internal object VoiceRegression {
         }
         scenario("An unchanged review commits nothing") {
             val editor = editor(context, "Keep this.", 10)
-            val session = Session(editorConnection(editor), "Keep this.")
+            val session = Session(editorConnection(editor), recording, "Keep this.")
             session.voice.start()
             session.finish()
-            check(session.errors.isEmpty() && session.applied.isEmpty())
+            check(session.errors.isEmpty() && session.applied.isEmpty() && !recording.isPending)
         }
         scenario("No speech skips review") {
             val editor = editor(context, "Keep this.", 10)
-            val session = Session(editorConnection(editor)).apply { transcript = " " }
+            val session = Session(editorConnection(editor), recording).apply { transcript = " " }
             session.voice.start()
             session.finish()
             check(session.reviews == 0 && session.errors == listOf("No speech was heard."))
+            check(!recording.isPending)
             check(editor.text.toString() == "Keep this.")
         }
         scenario("Recorder failure skips both API calls") {
             val editor = editor(context, "", 0)
-            val session = Session(editorConnection(editor))
+            val session = Session(editorConnection(editor), recording)
             session.voice.start()
             session.microphone.onRecordingError("No audio was recorded.")
             session.main.drain()
@@ -279,16 +298,16 @@ internal object VoiceRegression {
         }
         scenario("Cursor move cancels recording") {
             val editor = editor(context, "Original.", 9)
-            val session = Session(editorConnection(editor))
+            val session = Session(editorConnection(editor), recording)
             session.voice.start()
             session.voice.onSelectionChanged(2, 2)
             session.deliverRecording()
             session.worker.drain()
             check(session.transcriptions == 0 && !session.voice.isActive)
         }
-        scenario("Finishing input discards the late review") {
+        scenario("Finishing input ignores the late review and keeps the audio") {
             val editor = editor(context, "Original.", 9)
-            val session = Session(editorConnection(editor))
+            val session = Session(editorConnection(editor), recording)
             session.voice.start()
             session.voice.stop()
             session.deliverRecording()
@@ -296,10 +315,11 @@ internal object VoiceRegression {
             session.voice.end()
             session.main.drain()
             check(editor.text.toString() == "Original." && session.applied.isEmpty())
+            check(recording.read().contentEquals(session.wav))
         }
         scenario("A same-length external draft change is preserved") {
             val editor = editor(context, "One.", 4)
-            val session = Session(editorConnection(editor))
+            val session = Session(editorConnection(editor), recording)
             session.voice.start()
             session.voice.stop()
             session.deliverRecording()
@@ -308,36 +328,67 @@ internal object VoiceRegression {
             session.worker.drain()
             session.main.drain()
             check(editor.text.toString() == "Two." && session.applied.isEmpty())
+            check(recording.isPending)
             check(session.errors == listOf("The draft changed before dictation was ready."))
         }
         scenario("Provider failure leaves the draft untouched") {
             val editor = editor(context, "Keep this.", 10)
-            val session = Session(editorConnection(editor))
+            val session = Session(editorConnection(editor), recording)
             session.reviewError = OpenAi.ApiError(500, "Review failed")
             session.voice.start()
             session.finish()
             check(session.transcriptions == 1 && session.reviews == 1)
             check(session.errors == listOf("OpenAI: Review failed") && editor.text.toString() == "Keep this.")
+            check(recording.read().contentEquals(session.wav))
         }
         scenario("Failed transcription skips review") {
             val editor = editor(context, "Keep this.", 10)
-            val session = Session(editorConnection(editor))
+            val session = Session(editorConnection(editor), recording)
             session.transcribeError = OpenAi.ApiError(500, "Transcription failed")
             session.voice.start()
             session.finish()
             check(session.transcriptions == 1 && session.reviews == 0)
             check(session.errors == listOf("OpenAI: Transcription failed") && editor.text.toString() == "Keep this.")
+            val retry = Session(editorConnection(editor), PendingVoiceRecording(file))
+            retry.voice.start()
+            check(!retry.openedMicrophone && retry.stages == listOf("Transcribing…"))
+            retry.worker.drain()
+            retry.main.drain()
+            check(retry.transcriptions == 1 && retry.reviews == 1 && !recording.isPending)
+            check(editor.text.toString() == retry.revised)
+        }
+        scenario("Closing the keyboard immediately after Stop still saves the recording") {
+            val editor = editor(context, "Original.", 9)
+            val session = Session(editorConnection(editor), recording)
+            session.voice.start()
+            session.voice.stop()
+            session.voice.end()
+            check(recording.isSaving)
+            session.deliverRecording()
+            check(!recording.isSaving && recording.read().contentEquals(session.wav))
+            check(session.transcriptions == 0 && editor.text.toString() == "Original.")
+        }
+        scenario("Closing the keyboard after saving prevents the queued upload") {
+            val editor = editor(context, "Original.", 9)
+            val session = Session(editorConnection(editor), recording)
+            session.voice.start()
+            session.voice.stop()
+            session.deliverRecording()
+            session.voice.end()
+            session.worker.drain()
+            check(recording.read().contentEquals(session.wav) && session.transcriptions == 0)
         }
         scenario("An editor that rejects replacement keeps its original text") {
             val editor = editor(context, "Original.", 9)
             val connection = object : InputConnectionWrapper(editorConnection(editor), false) {
                 override fun setSelection(start: Int, end: Int) = false
             }
-            val session = Session(connection)
+            val session = Session(connection, recording)
             session.voice.start()
             session.finish()
             check(editor.text.toString() == "Original." && session.applied.isEmpty())
             check(session.errors == listOf("This field couldn't apply the revised draft."))
+            check(recording.isPending)
         }
         return passed
     }

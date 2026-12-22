@@ -7,6 +7,7 @@
     <item name="action_switch_toolbar" type="id" />
     <string name="paste_clipboard_text">Paste clipboard text</string>
     <string name="cancel_recording">Cancel recording</string>
+    <string name="retry_recording">Retry recording</string>
     <string name="show_shortcuts">Show shortcuts</string>
     <string name="show_suggestions">Show suggestions</string>
 </resources>

@@ -3,14 +3,16 @@ package com.yboard.keyboard.voice
 import android.view.inputmethod.InputConnection
 import com.yboard.keyboard.settings.AiModel
 import okhttp3.Call
+import java.io.IOException
 import java.util.concurrent.atomic.AtomicReference
 
-/** One recording and one revision of the editor snapshot captured when the mic starts. */
-class VoiceTyping(
+/** One attempt to record or retry dictation in the current editor. */
+internal class VoiceTyping(
     private val apiKey: String,
     private val languages: List<String>,
     private val model: AiModel,
     private val host: Host,
+    private val recording: PendingVoiceRecording,
     private val vocabulary: List<String> = emptyList(),
     private val namePairs: List<Pair<String, String>> = emptyList(),
     private val selectionStart: Int = -1,
@@ -20,26 +22,28 @@ class VoiceTyping(
     interface Host {
         fun inputConnection(): InputConnection?
         fun onVoiceUi(status: String?, level: Float, recording: Boolean)
+        fun onPendingRecordingChanged()
         fun showMessage(text: String)
         fun onDictated(text: String)
     }
 
     private enum class Phase(val status: String) {
         RECORDING("Recording"),
-        STOPPING("Transcribing…"),
+        SAVING("Saving…"),
         TRANSCRIBING("Transcribing…"),
         REVIEWING("Reviewing…"),
     }
 
     private val main = services.dispatcher
-    private val mic = services.microphone(this)
+    private val mic by lazy { services.microphone(this) }
     private val currentCall = AtomicReference<Call?>()
     private var draft: VoiceDraft? = null
+    @Volatile private var saveRequested = false
     @Volatile private var phase: Phase? = null
     val isActive: Boolean get() = phase != null
 
     fun start() {
-        if (isActive) return
+        if (isActive || recording.isSaving) return
         val snapshot = host.inputConnection()?.let { VoiceDraft.read(it, selectionStart, selectionEnd) }
         if (snapshot == null) {
             host.showMessage("Yboard couldn't read the draft in this field.")
@@ -47,25 +51,30 @@ class VoiceTyping(
             return
         }
         draft = snapshot
-        show(Phase.RECORDING)
-        mic.start()
+        if (recording.isPending) {
+            transcribe(snapshot)
+        } else {
+            show(Phase.RECORDING)
+            mic.start()
+        }
     }
 
     fun stop() {
         if (phase != Phase.RECORDING) return
-        show(Phase.STOPPING)
+        recording.isSaving = true
+        saveRequested = true
+        show(Phase.SAVING)
         mic.stop()
     }
 
-    /** Cancel if the keyboard, editor, or selection changes. Late results cannot edit the new field. */
+    /** Stop editing this field. A recording already being saved can still finish saving. */
     fun end() {
-        if (!isActive) return
+        val previous = phase ?: return
         phase = null
         draft = null
-        mic.stop()
+        if (previous == Phase.RECORDING) mic.stop()
         currentCall.getAndSet(null)?.cancel()
         services.worker.shutdownNow()
-        main.cancelAll()
         host.onVoiceUi(null, 0f, false)
     }
 
@@ -83,24 +92,61 @@ class VoiceTyping(
     }
 
     override fun onRecordingError(message: String) {
-        main.post { fail(message) }
-    }
-
-    override fun onRecordingComplete(wav: ByteArray) {
         main.post {
-            val snapshot = draft ?: return@post
-            if (phase != Phase.STOPPING) return@post
-            show(Phase.TRANSCRIBING)
-            services.worker.execute { process(snapshot, wav) }
+            if (saveRequested) {
+                saveRequested = false
+                finishSaving(message)
+            } else if (phase == Phase.RECORDING) {
+                fail(message)
+            }
         }
     }
 
-    private fun process(snapshot: VoiceDraft, wav: ByteArray) {
+    override fun onRecordingComplete(wav: ByteArray) {
+        if (!saveRequested) return
+        saveRequested = false
+        val error = try {
+            recording.save(wav)
+            null
+        } catch (_: IOException) {
+            "Couldn't save the recording on this device."
+        }
+        main.post { finishSaving(error) }
+    }
+
+    private fun finishSaving(error: String?) {
+        recording.isSaving = false
+        host.onPendingRecordingChanged()
+        if (error != null) {
+            host.showMessage(error)
+            end()
+        } else if (phase == Phase.SAVING) {
+            transcribe(checkNotNull(draft))
+        }
+    }
+
+    private fun transcribe(snapshot: VoiceDraft) {
+        show(Phase.TRANSCRIBING)
+        services.worker.execute { process(snapshot) }
+    }
+
+    private fun process(snapshot: VoiceDraft) {
+        val wav = try {
+            recording.read()
+        } catch (_: IOException) {
+            main.post { fail("Couldn't read the saved recording.") }
+            return
+        }
         try {
             val transcript = services.transcribe(apiKey, wav, languages, snapshot.before, vocabulary, namePairs, ::track)
             if (!isActive) return
             if (transcript.isBlank()) {
-                main.post { fail("No speech was heard.") }
+                main.post {
+                    if (isActive) {
+                        host.showMessage("No speech was heard.")
+                        complete()
+                    }
+                }
                 return
             }
             main.post { if (isActive) show(Phase.REVIEWING) }
@@ -125,21 +171,33 @@ class VoiceTyping(
         }
         val change = snapshot.changeTo(revised)
         if (change == null) {
-            end()
+            complete()
             return
         }
         draft = null
         connection.beginBatchEdit()
-        try {
-            if (!connection.setSelection(change.start, change.end) || !connection.commitText(change.insert, 1)) {
-                connection.setSelection(snapshot.start, snapshot.end)
-                host.showMessage("This field couldn't apply the revised draft.")
-                return
-            }
-            if (snapshot.end == snapshot.text.length) connection.setSelection(revised.length, revised.length)
-            host.onDictated(change.insert)
+        val applied = try {
+            val committed = connection.setSelection(change.start, change.end) && connection.commitText(change.insert, 1)
+            if (!committed) connection.setSelection(snapshot.start, snapshot.end)
+            else if (snapshot.end == snapshot.text.length) connection.setSelection(revised.length, revised.length)
+            committed
         } finally {
             connection.endBatchEdit()
+        }
+        if (!applied) {
+            fail("This field couldn't apply the revised draft.")
+            return
+        }
+        host.onDictated(change.insert)
+        complete()
+    }
+
+    private fun complete() {
+        try {
+            recording.remove()
+        } catch (_: IOException) {
+            host.showMessage("Couldn't remove the saved recording.")
+        } finally {
             end()
         }
     }

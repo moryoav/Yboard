@@ -28,6 +28,8 @@ import com.yboard.keyboard.text.SentenceContext
 import com.yboard.keyboard.text.Suggester
 import com.yboard.keyboard.text.UserWords
 import com.yboard.keyboard.ui.MainActivity
+import com.yboard.keyboard.voice.OpenAi
+import com.yboard.keyboard.voice.Wav
 import java.io.File
 import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
@@ -172,11 +174,28 @@ internal class PredictionImeChecks(private val instrumentation: Instrumentation)
             await("suggestions return in a new editor") { draft() == word && root().toolbar.showingSuggestions }
             onMain { repeat(word.length) { ime.onKey(KeyDef(KeyType.BACKSPACE)) } }
             await("toolbar after deleting the draft") { text().isEmpty() && !root().toolbar.showingSuggestions }
-            onMain { VoiceRegression.checkComposer(ime.currentInputConnection) }
+            onMain { VoiceRegression.checkComposer(instrumentation.targetContext, ime.currentInputConnection) }
+
+            val recording = (instrumentation.targetContext.applicationContext as YboardApp).pendingVoiceRecording
+            check(!recording.isPending) { "The test device already has a pending recording" }
+            try {
+                recording.save(Wav.encode(ByteArray(4_800), OpenAi.SAMPLE_RATE))
+                launch("", multiline or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES)
+                onMain {
+                    check(root().toolbar.createAccessibilityNodeInfo().actionList.any {
+                        it.id == R.id.action_voice_input && it.label == "Retry recording"
+                    }) { "A new editor did not show Retry for saved audio" }
+                }
+            } finally {
+                recording.remove()
+            }
 
             launch("", InputType.TYPE_CLASS_TEXT, EditorInfo.IME_ACTION_SEND)
             onMain {
                 check(ime.onCreateInlineSuggestionsRequest(Bundle()) == null) { "Single-line message composer requested inline autofill" }
+                check(root().toolbar.createAccessibilityNodeInfo().actionList.any {
+                    it.id == R.id.action_voice_input && it.label == "Start voice recording"
+                }) { "The microphone did not return after the recording was cleared" }
             }
             launch("", InputType.TYPE_CLASS_NUMBER)
             onMain {
@@ -187,7 +206,7 @@ internal class PredictionImeChecks(private val instrumentation: Instrumentation)
                     check(ime.onCreateInlineSuggestionsRequest(Bundle()) != null) { "Password field lost inline autofill" }
                 }
             }
-            return "Composer shortcuts, toolbar switching while typing, editor reset, mic tap, voice edits, and password/code autofill passed"
+            return "Composer shortcuts, voice edits, saved recording retry, and password/code autofill passed"
         } finally { onMain { Prefs.update { saved } } }
     }
 

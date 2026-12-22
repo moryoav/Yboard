@@ -13,13 +13,11 @@ interface VoiceRecorder {
 
 interface VoiceDispatcher {
     fun post(task: () -> Unit)
-    fun cancelAll()
 }
 
 class MainVoiceDispatcher : VoiceDispatcher {
     private val handler = Handler(Looper.getMainLooper())
     override fun post(task: () -> Unit) { handler.post(task) }
-    override fun cancelAll() { handler.removeCallbacksAndMessages(null) }
 }
 
 /** Platform boundaries for recording, dispatch, and the two API requests. */
