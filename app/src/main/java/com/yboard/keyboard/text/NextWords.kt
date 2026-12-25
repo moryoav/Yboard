@@ -16,7 +16,11 @@ internal class NextWords(saved: String? = null) {
     // Least recently used first, here and in the counts.
     private val after = LinkedHashMap<String, Followers>()
 
-    init {
+    init { load(saved) }
+
+    /** Takes over a [snapshot] in place of everything counted so far. */
+    fun load(saved: String?) {
+        after.clear()
         runCatching { if (saved?.startsWith("{") == true) readOldFormat(saved) else saved?.let(::read) }
     }
 

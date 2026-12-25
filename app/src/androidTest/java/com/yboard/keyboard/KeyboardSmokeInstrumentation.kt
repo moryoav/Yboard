@@ -66,6 +66,8 @@ class KeyboardSmokeInstrumentation : Instrumentation() {
                 runOnMainSync { try { checkAutofillBar() } catch (error: Throwable) { failure = error } }
                 failure?.let { throw it }
                 result.putString("result", "Inline chip dimensions, pinned chips and empty toolbar fallback passed")
+            } else if (mode == "backup") {
+                result.putString("result", BackupChecks(this).run())
             } else if (mode == "update_notifications") {
                 result.putString("result", UpdateNotificationChecks(this).run(args.getString("scenario").orEmpty()))
             } else if (mode == "sticker_local") {

@@ -62,6 +62,7 @@ enum class Screen(val title: String) {
     SHORTCUTS("Text shortcuts"),
     MY_WORDS("My words"),
     LEARNED_WORDS("Learned words"),
+    BACKUP("Backup & restore"),
     ABOUT("About"),
 }
 
@@ -249,6 +250,7 @@ fun YboardSettingsApp(openRequest: MutableState<String?> = mutableStateOf(null))
             Screen.LANGUAGES -> LanguagesScreen(settings, onBack = ::back)
             Screen.VOICE -> VoiceScreen(settings, onModels = { open(Screen.AI_MODELS) }, onBack = ::back)
             Screen.AI_MODELS -> AiModelsScreen(settings, onBack = ::back)
+            Screen.BACKUP -> BackupScreen(onBack = ::back)
             Screen.ABOUT -> AboutScreen(
                 onBack = ::back, updateCheckRequested = updateCheckRequested,
                 onUpdateCheckHandled = { updateCheckRequested = false },

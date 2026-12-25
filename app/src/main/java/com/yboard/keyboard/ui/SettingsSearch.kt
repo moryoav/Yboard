@@ -134,6 +134,7 @@ object SettingsIndex {
         SettingEntry("How to use voice typing", Screen.VOICE, VOICE, "voice talk dictate help קול", "How to use it"),
         // About
         SettingEntry(Screen.SETUP.title, Screen.SETUP, "Permissions and the Gemma download", "set up start install turn on keyboard default switch permission microphone notifications הגדרה התקנה הרשאות", null),
+        SettingEntry(Screen.BACKUP.title, Screen.BACKUP, "Save everything to a file, or bring it back", "back up export import save load settings file transfer move new phone encrypted password .yboard גיבוי שחזור", null),
         SettingEntry("About Yboard", Screen.ABOUT, "About", "version privacy credits", null),
         SettingEntry(SHARE_YBOARD, Screen.ABOUT, "About", "send download link apk install"),
         SettingEntry(GITHUB_REPOSITORY, Screen.ABOUT, "About", "source code project"),

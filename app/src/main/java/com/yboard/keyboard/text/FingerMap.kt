@@ -1,6 +1,8 @@
 package com.yboard.keyboard.text
 
 import android.content.Context
+import com.yboard.keyboard.settings.replaceTexts
+import com.yboard.keyboard.settings.texts
 import kotlin.math.ceil
 import kotlin.math.hypot
 
@@ -14,7 +16,11 @@ internal class FingerMap(saved: String? = null, private val save: (String) -> Un
 
     private val habits = HashMap<Char, Habit>()
 
-    init {
+    init { load(saved) }
+
+    /** Takes over a [snapshot] in place of everything learned so far. */
+    fun load(saved: String?) {
+        habits.clear()
         saved.orEmpty().split('|').forEach { entry ->
             val parts = entry.split(' ')
             val numbers = parts.drop(1).mapNotNull { it.toFloatOrNull()?.takeIf(Float::isFinite) }
@@ -89,6 +95,14 @@ internal class FingerMap(saved: String? = null, private val save: (String) -> Un
         fun clearAll(context: Context) = synchronized(cache) {
             cache.values.forEach { it.clear() }
             file(context).edit().clear().apply()
+        }
+
+        /** Every map as it is stored, by grip. */
+        fun export(context: Context): Map<String, String> = file(context).texts()
+
+        fun restore(context: Context, maps: Map<String, String>) = synchronized(cache) {
+            file(context).replaceTexts(maps)
+            cache.forEach { (grip, map) -> map.load(maps[grip]) }
         }
 
         private fun file(context: Context) =

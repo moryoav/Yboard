@@ -269,6 +269,7 @@ fun AboutScreen(onBack: () -> Unit, updateCheckRequested: Boolean, onUpdateCheck
         Section("Privacy") {
             Text(
                 "Everything you type with the keys, your clipboard history, learned words and themes stay on this phone. " +
+                    "A backup file is encrypted with your password and goes only where you save it. " +
                     "The AI features use the internet, with your own OpenAI key: voice typing (while the mic is on, " +
                     "your voice and, for commands, the text just before the cursor), " +
                     "and the ✨ emoji sprinkle when you tap it. Update checks contact GitHub without sending keyboard text or your OpenAI key. Word predictions and swipe ranking run locally. Model downloads send no typing text.",

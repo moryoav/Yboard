@@ -100,6 +100,8 @@ class AppScreensLight {
         paparazzi.snapshot(row)
     }
 
+    @Test fun backup() = paparazzi.snapshot { Wrap { com.yboard.keyboard.ui.BackupScreen(onBack = {}) } }
+
     @Test fun shortcutsScreen() = paparazzi.snapshot {
         Wrap { com.yboard.keyboard.ui.ShortcutsScreen(YboardSettings(), onBack = {}) }
     }

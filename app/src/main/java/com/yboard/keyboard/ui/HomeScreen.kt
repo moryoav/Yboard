@@ -145,6 +145,8 @@ fun HomeScreen(
         Section {
             NavRow(R.drawable.ic_check_circle, Screen.SETUP.title, "Permissions and the Gemma download") { onOpen(Screen.SETUP) }
             RowDivider()
+            NavRow(R.drawable.ic_save, Screen.BACKUP.title, "Save everything to a file, or bring it back") { onOpen(Screen.BACKUP) }
+            RowDivider()
             NavRow(R.drawable.ic_info, "About Yboard", "Version, privacy") { onOpen(Screen.ABOUT) }
         }
         }

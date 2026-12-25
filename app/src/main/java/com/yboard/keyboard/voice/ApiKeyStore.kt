@@ -5,7 +5,8 @@ import com.yboard.keyboard.settings.SecretCipher
 
 /**
  * The user's OpenAI API key. Encrypted with a key that lives in the phone's Android Keystore
- * (it can't be copied off the phone), kept out of backups, and never logged.
+ * (it can't be copied off the phone), kept out of Android's backups, and never logged.
+ * A backup file you save yourself contains it, encrypted with your password.
  */
 object ApiKeyStore {
     private const val FILE = "yboard_secret"

@@ -139,7 +139,7 @@ fun VoiceScreen(settings: YboardSettings, onModels: () -> Unit, onBack: () -> Un
             }
             HintText(
                 "Make a key at platform.openai.com → API keys. Yboard keeps it encrypted on this phone, " +
-                    "leaves it out of backups and clipboard history, and only ever sends it to OpenAI."
+                    "leaves it out of clipboard history, and only ever sends it to OpenAI. A backup you save includes it, encrypted with your password."
             )
         }
 

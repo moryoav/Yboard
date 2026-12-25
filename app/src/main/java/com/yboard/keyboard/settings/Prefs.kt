@@ -2,6 +2,7 @@ package com.yboard.keyboard.settings
 
 import android.content.Context
 import android.content.SharedPreferences
+import androidx.core.content.edit
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import org.json.JSONArray
@@ -70,4 +71,14 @@ object Prefs {
 
     fun recentEmoji() = loadList(KEY_RECENT_EMOJI)
     fun saveRecentEmoji(list: List<String>) = saveList(KEY_RECENT_EMOJI, list)
+}
+
+/** Every text in this file, by its name. */
+internal fun SharedPreferences.texts(): Map<String, String> =
+    buildMap { all.forEach { (name, value) -> if (value is String) put(name, value) } }
+
+/** Makes [texts] the only content of this file. */
+internal fun SharedPreferences.replaceTexts(texts: Map<String, String>) = edit {
+    clear()
+    texts.forEach { (name, text) -> putString(name, text) }
 }

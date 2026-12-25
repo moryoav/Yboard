@@ -50,7 +50,8 @@ Recent swipes count more, so it follows a new grip.
 
 Up to 3,000 words and 4,000 previous words with 32 followers each are kept per language
 in private app storage. They are not part of Android's cloud backup. A direct transfer to
-a new phone includes them, but not the finger averages, which depend on the phone.
+a new phone includes them, but not the finger averages, which depend on the phone. A `.yboard`
+backup holds both, and brings the finger averages back only on the same phone model.
 **Clear learned words** deletes everything, and removing one word also removes it from what
 follows other words. Password, email, web address and private-learning fields are never
 learned from.

@@ -4,6 +4,8 @@ import android.content.Context
 import android.content.SharedPreferences
 import android.os.Handler
 import android.os.Looper
+import com.yboard.keyboard.settings.replaceTexts
+import com.yboard.keyboard.settings.texts
 import org.json.JSONObject
 import java.text.Collator
 import java.util.Locale
@@ -28,7 +30,10 @@ class UserWords private constructor(
     private var savePending = false
     internal val next by lazy { NextWords(nextSp?.getString(language, null)) }
 
-    init {
+    init { load() }
+
+    private fun load() {
+        words.clear()
         try {
             val raw = sp?.getString(language, null)
             if (raw != null) {
@@ -202,6 +207,23 @@ class UserWords private constructor(
 
         /** In-memory only (tests). */
         fun inMemory(language: String) = UserWords(null, null, language)
+
+        /** What is stored by language: the words, and what follows them. */
+        fun export(context: Context): Pair<Map<String, String>, Map<String, String>> {
+            synchronized(cache) { cache.values.forEach { it.save() } }
+            return file(context, WORDS_FILE).texts() to file(context, NEXT_FILE).texts()
+        }
+
+        /** Replaces everything learned. The keyboard goes on with the same objects, so none of them saves the old words again. */
+        fun restore(context: Context, words: Map<String, String>, next: Map<String, String>) = synchronized(cache) {
+            file(context, WORDS_FILE).replaceTexts(words)
+            file(context, NEXT_FILE).replaceTexts(next)
+            cache.forEach { (language, stored) ->
+                stored.load()
+                stored.next.load(next[language])
+                stored.revision++
+            }
+        }
 
         fun clearAll(context: Context) {
             synchronized(cache) { cache.values.forEach { it.clear() } }

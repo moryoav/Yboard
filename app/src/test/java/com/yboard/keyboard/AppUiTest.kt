@@ -29,6 +29,7 @@ class AppUiTest {
         assertTrue(SettingsIndex.search("sound").all { it.screen == Screen.SOUND || it.words.contains("sound") || it.title.contains("sound", true) })
         assertEquals(Screen.MY_WORDS, SettingsIndex.search("dictionary").first().screen)
         assertEquals(Screen.LEARNED_WORDS, SettingsIndex.search("learned words").first().screen)
+        for (query in listOf("backup", "restore", "גיבוי")) assertEquals(Screen.BACKUP, SettingsIndex.search(query).first().screen)
         val sprinkle = SettingsIndex.search("emoji sprinkle button").single()
         assertEquals(Screen.TOOLBAR, sprinkle.screen)
         assertEquals(ToolbarShortcut.SPRINKLE.label, sprinkle.target)

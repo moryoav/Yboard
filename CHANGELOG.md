@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.33.0
+
+- Added Backup & restore to the home screen. It saves your settings, themes, background photos, My words, learned words and OpenAI key in one `.yboard` file, and brings them back on the same phone or a new one.
+- Added encryption with a password you choose. Without it, nobody can open the file, so keep it somewhere safe.
+
 ## 1.32.0
 
 - Added a guided setup for a new phone. It takes you through turning on Yboard, making it your keyboard and downloading Gemma, then optionally the microphone, notifications and updates. Each step opens the right place in Android and continues as soon as it is done. The last page is there to try typing and swiping.

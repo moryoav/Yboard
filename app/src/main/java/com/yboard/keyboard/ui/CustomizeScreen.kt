@@ -95,7 +95,7 @@ private fun saveBackgroundImage(context: Context, uri: Uri): String? = try {
 }
 
 /** Removes background photos that no theme uses any more. */
-private fun cleanupImages(context: Context, settings: YboardSettings) {
+internal fun cleanupImages(context: Context, settings: YboardSettings) {
     val used = (settings.savedThemes + settings.theme).mapNotNull { it.bgImagePath }.toSet()
     context.filesDir.listFiles { f -> f.name.startsWith("bg_") && f.name.endsWith(".jpg") }
         ?.filter { it.absolutePath !in used }

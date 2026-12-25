@@ -8,6 +8,7 @@ A clean, customizable Android keyboard for English and Hebrew, styled after Gboa
 
 ## What's in it
 - Guided setup on a new phone: turn on Yboard, make it your keyboard and download Gemma, then optionally allow the microphone, notifications and updates. **Setup guide** on the home screen opens it again.
+- **Backup & restore** saves your settings, themes, background photos, My words, learned words and OpenAI key in one `.yboard` file, encrypted with a password you choose. Restore it on the same phone or a new one. Without the password nobody can open the file. Clipboard history, AI usage and the Gemma download are not part of it.
 - English (QWERTY) and Hebrew layouts, symbols, number pad; 🌐 switches language
 - Looks like Gboard: the default dark theme uses Gboard's measured colors (#1E1E1E / #393939 / #444444),
   key sizes, letter size and icon sizes; Hebrew uses Gboard's layout (' - ק ר א ט ו ן ם פ, backspace
@@ -34,7 +35,7 @@ A clean, customizable Android keyboard for English and Hebrew, styled after Gboa
 ## Typing smarts
 - Spelling corrections use the built-in dictionaries as you type, even without a downloaded
   model. Tap a correction to apply it.
-- **Learn my words** offers your own words from their second use and the words you usually write next. It also lets you swipe any word you typed once and learns where your finger usually stops short of a key. What it learns stays on the phone and out of cloud backups.
+- **Learn my words** offers your own words from their second use and the words you usually write next. It also lets you swipe any word you typed once and learns where your finger usually stops short of a key. What it learns stays on the phone and out of Android's cloud backup, unless you save a `.yboard` file.
 - Dictionaries: Google's open-source Android keyboard (AOSP LatinIME) word lists, English +
   Hebrew, 60k words each, Apache-2.0 (`assets/dict/`, notices in `assets/licenses/`).
 - Swipe typing works in ordinary text editors even when an app requests no suggestions. Password and numeric fields retain their specialized behavior.
@@ -52,7 +53,7 @@ A clean, customizable Android keyboard for English and Hebrew, styled after Gboa
   RGB lights, 6 synthesized click sounds (`res/raw/key_*.wav`).
 
 ## AI voice typing (OpenAI, your own key)
-- In Voice typing, add your OpenAI API key, allow the microphone, and choose the languages you speak. The key is encrypted with Android Keystore and excluded from backups and clipboard history.
+- In Voice typing, add your OpenAI API key, allow the microphone, and choose the languages you speak. The key is encrypted with Android Keystore and excluded from Android's own backups and clipboard history. A `.yboard` backup includes it, encrypted with your password.
 - Tap the keyboard microphone to record. The waveform follows the audio level. Tap the Stop button to submit the recording to `gpt-transcribe` and see the processing animation.
 - The review model receives the full transcript and active draft. It applies spoken edits and inserts dictation at the cursor or selection. For example, “It costs five thousand dollars. Change dollars to euros.” becomes “It costs 5000 euros.”
 - Change the review model and reasoning in **AI models → Dictation review**. The default is `gpt-6-luna` with High reasoning.
@@ -62,6 +63,7 @@ A clean, customizable Android keyboard for English and Hebrew, styled after Gboa
 - `ime/YboardIME.kt` — the keyboard service (typing, shift, enter, panels)
 - `keyboard/` — key layouts, drawing (`KeyboardView`), toolbar, panels, theme rendering
 - `settings/` — settings model, theme presets, storage
+- `backup/` — the encrypted `.yboard` file, saving and restoring
 - `ui/` — the Yboard app screens (Jetpack Compose)
 
 ## Build

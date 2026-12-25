@@ -27,6 +27,10 @@ local.properties
 **/credentials.json
 **/token.json
 
+# Never commit the backup of a phone. The tests keep a synthetic one.
+*.yboard
+!app/src/test/resources/*.yboard
+
 # Local agent instructions and machine-specific agent state stay private.
 [Aa][Gg][Ee][Nn][Tt][Ss].[Mm][Dd]
 .agents/
