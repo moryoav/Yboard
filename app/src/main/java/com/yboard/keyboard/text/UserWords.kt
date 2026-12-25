@@ -7,7 +7,6 @@ import android.os.Looper
 import org.json.JSONObject
 import java.text.Collator
 import java.util.Locale
-import kotlin.math.ln1p
 
 /**
  * Words Yboard learns from you (names, slang, words missing from the dictionary), how often you use
@@ -128,11 +127,11 @@ class UserWords private constructor(
     fun knownStartingWith(c: Char): List<WordFreq> =
         known { it.firstOrNull() == c }.sortedByDescending { it.freq }
 
-    /** Dictionary words also gain a personal prior, not just names missing from the dictionary. */
+    /** Dictionary words also gain a personal prior. Any word you wrote once can be swiped. */
     fun swipeCandidates(base: List<WordFreq>, c: Char, personalized: Boolean): List<WordFreq> {
         if (!personalized) return base
         val combined = base.associateBy { Dictionary.normalize(it.word) }.toMutableMap()
-        knownStartingWith(c).forEach { wf -> combined.putIfAbsent(Dictionary.normalize(wf.word), wf) }
+        known(uses = 1) { it.firstOrNull() == c }.sortedByDescending { it.freq }.forEach { wf -> combined.putIfAbsent(Dictionary.normalize(wf.word), wf) }
         return combined.values.map { wf ->
             val uses = count(Dictionary.normalize(wf.word))
             wf.copy(freq = (wf.freq + 8 * uses.coerceAtMost(18)).coerceAtMost(255))
@@ -141,11 +140,11 @@ class UserWords private constructor(
 
     fun knownWithPrefix(prefix: String): List<WordFreq> = known { it.startsWith(prefix) }
 
-    /** Learned words you use, plus your own words, whose normalized form passes [filter]. */
-    private fun known(filter: (String) -> Boolean): List<WordFreq> {
+    /** Words you used at least [uses] times, plus your own words, whose normalized form passes [filter]. */
+    private fun known(uses: Int = KNOWN_AT, filter: (String) -> Boolean): List<WordFreq> {
         val out = HashMap<String, WordFreq>()
         words.forEach { (norm, e) ->
-            if (e.count >= KNOWN_AT && filter(norm)) out[norm] = WordFreq(e.spelling, learnedFreq(e.count))
+            if (e.count >= uses && filter(norm)) out[norm] = WordFreq(e.spelling, learnedFreq(e.count))
         }
         mine().forEach { (norm, spelling) ->
             if (filter(norm)) out[norm] = WordFreq(spelling, learnedFreq(count(norm)))
@@ -197,10 +196,6 @@ class UserWords private constructor(
 
         fun learnedFreq(count: Int): Int = (110 + count * 15).coerceAtMost(240)
 
-        /** A small log-score adjustment with diminishing returns for repeated use. */
-        internal fun rankingBonus(count: Int): Double =
-            (0.10 * ln1p(count.coerceAtLeast(0).toDouble())).coerceAtMost(0.25)
-
         fun get(context: Context, language: String): UserWords = synchronized(cache) {
             cache.getOrPut(language) { UserWords(file(context, WORDS_FILE), file(context, NEXT_FILE), language) }
         }
@@ -211,6 +206,7 @@ class UserWords private constructor(
         fun clearAll(context: Context) {
             synchronized(cache) { cache.values.forEach { it.clear() } }
             listOf(WORDS_FILE, NEXT_FILE).forEach { file(context, it).edit().clear().apply() }
+            FingerMap.clearAll(context)
         }
 
         private fun file(context: Context, name: String) =

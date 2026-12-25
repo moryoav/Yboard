@@ -30,6 +30,9 @@ data class WordFreq(val word: String, val freq: Int)
  *       bonus, so "tie" beats "tire" and "for" beats "four" unless the longer word is more frequent.
  *     All distances are in key widths.
  *
+ * Optional offsets (see [FingerMap]) move the point that every letter after the first is compared with, so a
+ * finger that always stops short of a key still fits it.
+ *
  * Pure Kotlin, no Android dependencies. An instance keeps scratch buffers, so calls are serialised
  * (it is safe to call from several threads, but calls run one at a time).
  */
@@ -50,6 +53,8 @@ class SwipeDecoder(
     private var keyPxY = FloatArray(0)
     private var keyX = FloatArray(0) // in key-width units for the current call
     private var keyY = FloatArray(0)
+    private var aimX = FloatArray(0) // where the finger goes for a letter that is not the first
+    private var aimY = FloatArray(0)
 
     // ------------------------------------------------------------------------------------------
     // Scratch buffers, reused across calls.
@@ -65,9 +70,8 @@ class SwipeDecoder(
     private val dpRow = FloatArray(MAX_FILTER_POINTS)
     private val warpA = FloatArray(SAMPLES + 1)
     private val warpB = FloatArray(SAMPLES + 1)
-    private var keyDist2 = FloatArray(0) // [key * filterCount + i] squared distance key centre -> filter point
-    private var nearNext = IntArray(0) // [key * (filterCount + 1) + i] first j >= i with key near point j
-    private var relaxedNearNext = IntArray(0)
+    private val starts = Reach() // from the middle of each key, for the first letter
+    private val aims = Reach() // from where the finger goes for the letters after it
     private var isStartKey = BooleanArray(0)
     private var isEndKey = BooleanArray(0)
     private var recoveryStart = IntArray(0)
@@ -97,14 +101,19 @@ class SwipeDecoder(
     fun decodeScored(path: List<Pt>, keyCenters: Map<Char, Pt>, keyWidth: Float, limit: Int = 24, includeFrequency: Boolean = false): List<Candidate> =
         decodeCandidates(path, keyCenters, keyWidth, limit, includeFrequency, recover = false)
 
-    /** Preserve the regular shortlist and reserve a few slots for plausible near misses. */
+    /**
+     * Preserve the regular shortlist and reserve a few slots for plausible near misses.
+     * [offsets] is how far from the middle of each key the finger usually goes, in key widths.
+     */
     @Synchronized
-    internal fun decodeForGlide(path: List<Pt>, keyCenters: Map<Char, Pt>, keyWidth: Float): List<Candidate> =
-        decodeCandidates(path, keyCenters, keyWidth, limit = 24, includeFrequency = false, recover = true)
+    internal fun decodeForGlide(
+        path: List<Pt>, keyCenters: Map<Char, Pt>, keyWidth: Float, offsets: Map<Char, Pt> = emptyMap(),
+    ): List<Candidate> =
+        decodeCandidates(path, keyCenters, keyWidth, limit = 24, includeFrequency = false, recover = true, offsets)
 
     private fun decodeCandidates(
         path: List<Pt>, keyCenters: Map<Char, Pt>, keyWidth: Float,
-        limit: Int, includeFrequency: Boolean, recover: Boolean,
+        limit: Int, includeFrequency: Boolean, recover: Boolean, offsets: Map<Char, Pt> = emptyMap(),
     ): List<Candidate> {
         frequencyPrior = includeFrequency
         if (limit <= 0 || path.isEmpty() || keyCenters.isEmpty()) return emptyList()
@@ -116,6 +125,9 @@ class SwipeDecoder(
         for (i in 0 until k) {
             keyX[i] = keyPxX[i] * inv
             keyY[i] = keyPxY[i] * inv
+            val offset = offsets[keyChars[i]]
+            aimX[i] = keyX[i] + (offset?.x ?: 0f)
+            aimY[i] = keyY[i] + (offset?.y ?: 0f)
         }
 
         // 1. Copy the path in key-width units, dropping invalid and repeated samples.
@@ -142,39 +154,16 @@ class SwipeDecoder(
         resample(rawX, rawY, n, length, f, fx, fy)
 
         // 2. Distances from every key to every filter point + "next near point" table.
-        if (keyDist2.size < k * f) keyDist2 = FloatArray(k * f)
-        if (nearNext.size < k * (f + 1)) nearNext = IntArray(k * (f + 1))
-        if (relaxedNearNext.size < k * (f + 1)) relaxedNearNext = IntArray(k * (f + 1))
-        val r2 = PASS_RADIUS * PASS_RADIUS
-        val cornerRadius2 = CORNER_RADIUS * CORNER_RADIUS
-        for (key in 0 until k) {
-            val cx = keyX[key]
-            val cy = keyY[key]
-            val db = key * f
-            val nb = key * (f + 1)
-            var next = f
-            nearNext[nb + f] = f
-            var relaxedNext = f
-            relaxedNearNext[nb + f] = f
-            for (i in f - 1 downTo 0) {
-                val dx = fx[i] - cx
-                val dy = fy[i] - cy
-                val d2 = dx * dx + dy * dy
-                keyDist2[db + i] = d2
-                if (d2 <= r2) next = i
-                nearNext[nb + i] = next
-                if (d2 <= cornerRadius2) relaxedNext = i
-                relaxedNearNext[nb + i] = relaxedNext
-            }
-        }
+        starts.fill(keyX, keyY)
+        aims.fill(aimX, aimY)
 
         // 3. Start and end keys.
         isStartKey.fill(false)
         isEndKey.fill(false)
-        val nStart = nearestKeys(rawX[0], rawY[0], startKeys)
+        val nStart = nearestKeys(rawX[0], rawY[0], keyX, keyY, startKeys)
         for (i in 0 until nStart) isStartKey[startKeys[i]] = true
         val endKeys = IntArray(MAX_END_KEYS)
-        val nEnd = nearestKeys(rawX[n - 1], rawY[n - 1], endKeys)
+        val nEnd = nearestKeys(rawX[n - 1], rawY[n - 1], aimX, aimY, endKeys)
         for (i in 0 until nEnd) isEndKey[endKeys[i]] = true
 
         // 4. Candidates.
@@ -201,6 +190,41 @@ class SwipeDecoder(
         return normal + recovery.take(recovered = true)
     }
 
+    /** How close the filter path comes to each key. */
+    private inner class Reach {
+        var dist2 = FloatArray(0) // [key * filterCount + i] squared distance key -> filter point
+        var next = IntArray(0) // [key * (filterCount + 1) + i] first j >= i with the key near point j
+        var relaxedNext = IntArray(0)
+
+        fun fill(xs: FloatArray, ys: FloatArray) {
+            val k = keyCount
+            val f = filterCount
+            if (dist2.size < k * f) dist2 = FloatArray(k * f)
+            if (next.size < k * (f + 1)) next = IntArray(k * (f + 1))
+            if (relaxedNext.size < k * (f + 1)) relaxedNext = IntArray(k * (f + 1))
+            val r2 = PASS_RADIUS * PASS_RADIUS
+            val cornerRadius2 = CORNER_RADIUS * CORNER_RADIUS
+            for (key in 0 until k) {
+                val db = key * f
+                val nb = key * (f + 1)
+                var near = f
+                next[nb + f] = f
+                var relaxedNear = f
+                relaxedNext[nb + f] = f
+                for (i in f - 1 downTo 0) {
+                    val dx = fx[i] - xs[key]
+                    val dy = fy[i] - ys[key]
+                    val d2 = dx * dx + dy * dy
+                    dist2[db + i] = d2
+                    if (d2 <= r2) near = i
+                    next[nb + i] = near
+                    if (d2 <= cornerRadius2) relaxedNear = i
+                    relaxedNext[nb + i] = relaxedNear
+                }
+            }
+        }
+    }
+
     private fun findRecoveryKeys(edge: Int, pointCount: Int) {
         val end = filterCount
         val late = end - 1 - edge
@@ -211,13 +235,13 @@ class SwipeDecoder(
             val base = key * end
             val sx = rawX[0] - keyX[key]
             val sy = rawY[0] - keyY[key]
-            val ex = rawX[last] - keyX[key]
-            val ey = rawY[last] - keyY[key]
+            val ex = rawX[last] - aimX[key]
+            val ey = rawY[last] - aimY[key]
             recoveryStart[key] = end
             recoveryEnd[key] = -1
             if (sx * sx + sy * sy <= maxEdgeDist2) {
                 for (point in 0..edge) {
-                    if (keyDist2[base + point] <= radius2) {
+                    if (starts.dist2[base + point] <= radius2) {
                         recoveryStart[key] = point
                         break
                     }
@@ -225,7 +249,7 @@ class SwipeDecoder(
             }
             if (ex * ex + ey * ey <= maxEdgeDist2) {
                 for (point in end - 1 downTo late) {
-                    if (keyDist2[base + point] <= radius2) {
+                    if (aims.dist2[base + point] <= radius2) {
                         recoveryEnd[key] = point
                         break
                     }
@@ -294,8 +318,8 @@ class SwipeDecoder(
             polyY = FloatArray(m)
         }
         for (j in 0 until m) {
-            polyX[j] = keyX[seq[j]]
-            polyY[j] = keyY[seq[j]]
+            polyX[j] = if (j == 0) keyX[seq[j]] else aimX[seq[j]]
+            polyY[j] = if (j == 0) keyY[seq[j]] else aimY[seq[j]]
         }
         val idealLength = polylineLength(polyX, polyY, m)
         resample(polyX, polyY, m, idealLength, SAMPLES, tx, ty)
@@ -329,12 +353,13 @@ class SwipeDecoder(
         var withRoundedCorner = end
         for (i in 0 until length) {
             val offset = seq[i] * stride
-            withRoundedCorner = nearNext[offset + withRoundedCorner]
+            val reach = if (i == 0) starts else aims
+            withRoundedCorner = reach.next[offset + withRoundedCorner]
             // Permit one clipped interior corner. Endpoints and other letters still use the normal radius.
             if (i > 0 && i < length - 1) {
-                withRoundedCorner = minOf(withRoundedCorner, relaxedNearNext[offset + strict])
+                withRoundedCorner = minOf(withRoundedCorner, reach.relaxedNext[offset + strict])
             }
-            strict = nearNext[offset + strict]
+            strict = reach.next[offset + strict]
             if (strict == end && withRoundedCorner == end) return false
         }
         return true
@@ -351,9 +376,9 @@ class SwipeDecoder(
         for (i in 1 until length - 1) {
             val offset = seq[i] * stride
             // With two good endpoints, a longer word can survive a second clipped interior turn.
-            if (strictEnds) twoCorners = minOf(nearNext[offset + twoCorners], relaxedNearNext[offset + oneCorner])
-            oneCorner = minOf(nearNext[offset + oneCorner], relaxedNearNext[offset + strict])
-            strict = nearNext[offset + strict]
+            if (strictEnds) twoCorners = minOf(aims.next[offset + twoCorners], aims.relaxedNext[offset + oneCorner])
+            oneCorner = minOf(aims.next[offset + oneCorner], aims.relaxedNext[offset + strict])
+            strict = aims.next[offset + strict]
             if (minOf(strict, oneCorner, twoCorners) > last) return false
         }
         return minOf(strict, oneCorner, twoCorners) <= last
@@ -383,7 +408,7 @@ class SwipeDecoder(
     private fun orderedLocation(m: Int, f: Int): Float {
         val row = dpRow
         val b0 = seq[0] * f
-        for (i in 0 until f) row[i] = maxOf(0f, keyDist2[b0 + i] - 0.16f)
+        for (i in 0 until f) row[i] = maxOf(0f, starts.dist2[b0 + i] - 0.16f)
         for (j in 1 until m) {
             val b = seq[j] * f
             var run = Float.MAX_VALUE
@@ -392,7 +417,7 @@ class SwipeDecoder(
                 if (prev < run) run = prev
                 // Small touch noise is not evidence against an extra collinear letter.
                 // E.g. automation and automaton share the same ideal path; use frequency.
-                row[i] = maxOf(0f, keyDist2[b + i] - 0.16f) + run
+                row[i] = maxOf(0f, aims.dist2[b + i] - 0.16f) + run
             }
         }
         var best = Float.MAX_VALUE
@@ -477,6 +502,8 @@ class SwipeDecoder(
         keyPxY = FloatArray(keyCount) { entries[it].second.y }
         keyX = FloatArray(keyCount)
         keyY = FloatArray(keyCount)
+        aimX = FloatArray(keyCount)
+        aimY = FloatArray(keyCount)
         isStartKey = BooleanArray(keyCount)
         isEndKey = BooleanArray(keyCount)
         recoveryStart = IntArray(keyCount)
@@ -504,12 +531,12 @@ class SwipeDecoder(
      * Fills [out] with up to [MAX_END_KEYS] keys within [END_RADIUS] of (x, y), nearest first.
      * Falls back to the nearest two keys if none is that close. Returns the count.
      */
-    private fun nearestKeys(x: Float, y: Float, out: IntArray): Int {
+    private fun nearestKeys(x: Float, y: Float, xs: FloatArray, ys: FloatArray, out: IntArray): Int {
         val k = keyCount
         val d = FloatArray(k)
         for (i in 0 until k) {
-            val dx = keyX[i] - x
-            val dy = keyY[i] - y
+            val dx = xs[i] - x
+            val dy = ys[i] - y
             d[i] = sqrt(dx * dx + dy * dy)
         }
         val order = (0 until k).sortedBy { d[it] }

@@ -32,17 +32,23 @@ After about twenty uses of the previous word, your history weighs as much as the
 The strip leaves out words that only repeat another one, such as `tomorrow-`, and the
 dictionary fills the remaining places from three typed letters.
 
-Frequently used words also get a small, capped boost among plausible glide matches, and
-learned vocabulary can supply names to the gesture lexicon. Explicitly choosing a
-suggestion counts more than keeping an automatic glide guess. When you edit a recently
+The same habits help rank swipes, and any word you wrote once can be swiped. Explicitly
+choosing a suggestion counts more than keeping an automatic glide guess. When you edit a recently
 learned word in the same field, Yboard takes back that occurrence, including what it
 followed, and learns the corrected spelling when you finish the edit.
 
+Yboard also learns how your finger moves. For every letter it keeps the average distance
+between the middle of the key and the point your finger reaches in swipes you kept, and
+compares new swipes with those points. It stores one average per letter and no paths, and
+it keeps separate averages for each language, for one-handed mode and for a wide screen.
+Recent swipes count more, so it follows a new grip.
+
 Up to 3,000 words and 4,000 previous words with 32 followers each are kept per language
 in private app storage. They are not part of Android's cloud backup. A direct transfer to
-a new phone includes them. **Clear learned words** deletes everything, and removing one
-word also removes it from what follows other words. Password, email, web address and
-private-learning fields are never learned from.
+a new phone includes them, but not the finger averages, which depend on the phone.
+**Clear learned words** deletes everything, and removing one word also removes it from what
+follows other words. Password, email, web address and private-learning fields are never
+learned from.
 
 ## Context and latency
 
@@ -68,8 +74,8 @@ continued typing.
 
 Swipe geometry and the existing lexicon supply up to 24 plausible matches without
 frequency scores. The model evaluates their conditional word probabilities against the
-sentence in a shared-context batch. The final score combines that model probability
-with path distance. Geometry allows one rounded turn and still checks that the
+sentence in a shared-context batch. The final score is the logarithm of that probability,
+mixed with your own habits, minus five times the path distance. Geometry allows one rounded turn and still checks that the
 path passes the keys in order. The model resolves linguistic
 ambiguities. A gesture starts preparing the context before the finger lifts.
 Ranking reuses that preparation when the editor target and model still match.

@@ -23,6 +23,7 @@ import com.yboard.keyboard.local.QwenModel
 import com.yboard.keyboard.settings.Prefs
 import com.yboard.keyboard.settings.ToolbarShortcut
 import com.yboard.keyboard.settings.ToolbarShortcuts
+import com.yboard.keyboard.text.FingerMap
 import com.yboard.keyboard.text.Pt
 import com.yboard.keyboard.text.SentenceContext
 import com.yboard.keyboard.text.Suggester
@@ -445,8 +446,9 @@ internal class PredictionImeChecks(private val instrumentation: Instrumentation)
             checkWordReplacement()
             checkReportedPredictions()
             checkPersonalWords()
+            checkPersonalSwipes()
             launch("Finished ")
-            report.put("passed", "prefix completion, consecutive taps, punctuation after suggestions, literal spaces at a moved cursor, full sentence, model-ranked swipes, ordered glide queue, cursor and tap cancellation, spacing after completed glides, standalone I, address bar glide, private/password guards, clipped where glide, word-end glide alternatives, edge completion capitalization, next words after a space, and learned words that are offered, saved, switched off and forgotten")
+            report.put("passed", "prefix completion, consecutive taps, punctuation after suggestions, literal spaces at a moved cursor, full sentence, model-ranked swipes, ordered glide queue, cursor and tap cancellation, spacing after completed glides, standalone I, address bar glide, private/password guards, clipped where glide, word-end glide alternatives, edge completion capitalization, next words after a space, learned words that are offered, saved, switched off and forgotten, a word typed once that can be swiped, and a finger map that learns only from kept swipes")
             return report.toString()
         } finally { onMain { Prefs.update { saved } } }
     }
@@ -597,6 +599,56 @@ internal class PredictionImeChecks(private val instrumentation: Instrumentation)
         } finally {
             onMain {
                 user.forget(word)
+                Prefs.update { prefs }
+            }
+        }
+    }
+
+    /** A word typed once can be swiped, and only swipes you keep teach the finger map. */
+    private fun checkPersonalSwipes() {
+        val context = instrumentation.targetContext
+        val user = UserWords.get(context, "en")
+        val word = "zorvikan"
+        val prefs = Prefs.current
+        val maps = context.getSharedPreferences("yboard_finger", Context.MODE_PRIVATE)
+        fun english() = maps.all.filterKeys { it.startsWith("en ") }
+        fun swipe() {
+            launch("I will bring ")
+            onMain { touchGlide(word) }
+            await("swipe finished") { pendingSwipes() == 0 }
+        }
+        onMain {
+            user.forget(word)
+            FingerMap.clearAll(context)
+            Prefs.update { it.copy(learnWords = true) }
+        }
+        try {
+            swipe()
+            onMain { check(word !in text()) { "Swiped a word nobody typed before" } }
+            launch("I will bring ")
+            onMain { word.forEach { ime.onKey(KeyDef(KeyType.CHAR, it.toString())) }; ime.onKey(KeyDef(KeyType.SPACE, " ")) }
+            await("word typed once") { user.count(word) == 1 }
+            swipe()
+            await("a word typed once can be swiped") { text() == "I will bring $word" }
+            onMain { ime.onKey(KeyDef(KeyType.BACKSPACE)) }
+            await("swiped word removed") { text() == "I will bring " }
+            check(english().isEmpty()) { "Learned from a swipe that was removed: ${english()}" }
+            swipe()
+            await("swiped again") { text() == "I will bring $word" }
+            onMain { ime.onKey(KeyDef(KeyType.SPACE, " ")) }
+            await("kept swipe teaches the finger map") { english().keys == setOf("en OFF upright") && user.count(word) == 2 }
+            val learned = english()
+            onMain { Prefs.update { it.copy(learnWords = false) } }
+            swipe()
+            onMain {
+                check(word !in text()) { "Used a learned word with learning off" }
+                ime.onKey(KeyDef(KeyType.SPACE, " "))
+            }
+            check(english() == learned) { "Learned a swipe with learning off" }
+        } finally {
+            onMain {
+                user.forget(word)
+                FingerMap.clearAll(context)
                 Prefs.update { prefs }
             }
         }

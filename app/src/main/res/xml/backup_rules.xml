@@ -3,6 +3,7 @@
 <full-backup-content>
     <exclude domain="sharedpref" path="yboard_secret.xml" />
     <exclude domain="sharedpref" path="yboard_typing_diagnostics.xml" />
+    <exclude domain="sharedpref" path="yboard_finger.xml" />
     <exclude domain="sharedpref" path="yboard_words.xml" />
     <exclude domain="sharedpref" path="yboard_next.xml" />
 </full-backup-content>

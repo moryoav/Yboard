@@ -59,7 +59,7 @@ class LocalPredictionTest {
         assertEquals(listOf("there"), GlideRanking.rank(candidates, doubleArrayOf(-8.0, -0.01, Double.NaN)))
     }
 
-    @Test fun strongEnoughContextCanOverrideAWeakGlideWord() {
+    @Test fun theSentenceCanOutweighAPathThatFitsALittleBetter() {
         val options = listOf(
             SwipeDecoder.Candidate("additive", 1.54f),
             SwipeDecoder.Candidate("approve", 3.52f),
@@ -67,11 +67,11 @@ class LocalPredictionTest {
         )
         assertEquals("approve", GlideRanking.rank(options, doubleArrayOf(-19.13, -8.37, -16.0)).first())
 
-        val clear = listOf(SwipeDecoder.Candidate("there", 0.65f), SwipeDecoder.Candidate("the", 1.27f))
+        val clear = listOf(SwipeDecoder.Candidate("there", 0.65f), SwipeDecoder.Candidate("the", 1.6f))
         assertEquals("there", GlideRanking.rank(clear, doubleArrayOf(-4.4, -0.51)).first())
     }
 
-    @Test fun geometryPruningPreservesModelOrderAndRegularCandidates() {
+    @Test fun aLikelyWordFarFromThePathIsLeftOutAndTheOthersKeepTheirOrder() {
         val candidates = listOf(
             SwipeDecoder.Candidate("there", 2f),
             SwipeDecoder.Candidate("through", 4.5f),
@@ -82,31 +82,40 @@ class LocalPredictionTest {
         val retained = GlideRanking.eligible(candidates)
         assertEquals(listOf("there", "through", "three"), retained.map { it.word })
         val ranked = GlideRanking.rank(retained, doubleArrayOf(scores[0], scores[1], scores[3]))
-        assertEquals("there", ranked.first())
-        assertEquals(GlideRanking.rank(candidates, scores), ranked)
+        // A near miss is judged like the others: here it fits the path and the sentence better.
+        assertEquals(listOf("three", "there", "through"), ranked)
+        assertEquals(ranked, GlideRanking.rank(candidates, scores))
     }
 
-    @Test fun recoveryDoesNotInsertAWordWithoutLanguageSupport() {
-        val candidates = listOf(
-            SwipeDecoder.Candidate("you", 2f, recovered = true),
-            SwipeDecoder.Candidate("toy", 2.2f, recovered = true),
-        )
-        assertTrue(GlideRanking.rank(candidates, doubleArrayOf(-10.0, -16.0)).isEmpty())
-        assertEquals(listOf("you"), GlideRanking.rank(candidates, doubleArrayOf(-5.0, -16.0)))
-    }
-
-    @Test fun learnedUsageBreaksCloseGlideTiesAndPreservesClearWinners() {
+    @Test fun yourOwnWordsAndHabitsHelpASwipeButDoNotOverrideAClearPath() {
         val user = UserWords.inMemory("en")
-        user.learn("Automation", 7)
-        val candidates = listOf(SwipeDecoder.Candidate("automaton", 0f), SwipeDecoder.Candidate("automation", 0f))
-        val close = doubleArrayOf(-2.10, -2.20)
-        assertEquals("automaton", GlideRanking.rank(candidates, close).first())
-        assertEquals("automation", GlideRanking.rank(candidates, close, user).first())
-        user.learn("automation", 100)
-        assertEquals(0.25, UserWords.rankingBonus(user.count("automation")), 0.0)
-        assertEquals("automaton", GlideRanking.rank(candidates, doubleArrayOf(-2.10, -2.40), user).first())
-        val clearPath = listOf(candidates[0], candidates[1].copy(cost = 0.04f))
-        assertEquals("automaton", GlideRanking.rank(clearPath, close, user).first())
+        user.write("dinner with Dana and her sister, then we drove home")
+        val names = listOf(SwipeDecoder.Candidate("Dana", 0.5f), SwipeDecoder.Candidate("data", 0.4f), SwipeDecoder.Candidate("banana", 0.6f))
+        val model = doubleArrayOf(-12.0, -6.0, -9.0)
+        assertEquals("data", GlideRanking.rank(names, model).first())
+        // One use is enough for a word you type yourself, also after another word.
+        assertEquals("Dana", GlideRanking.rank(names, model, user, "I saw ").first())
+        val clear = names.map { if (it.word == "Dana") it.copy(cost = 1.9f) else it }
+        assertEquals("data", GlideRanking.rank(clear, model, user, "I saw ").first())
+
+        // What you usually write after a word decides between two that fit equally well.
+        val candidates = listOf(SwipeDecoder.Candidate("there", 0.3f), SwipeDecoder.Candidate("three", 0.3f))
+        val close = doubleArrayOf(-3.0, -3.4)
+        user.write("the last three. ", times = 6)
+        assertEquals("there", GlideRanking.rank(candidates, close).first())
+        assertEquals("three", GlideRanking.rank(candidates, close, user, "in the last ").first())
+        user.clear()
+        assertEquals("there", GlideRanking.rank(candidates, close, user, "in the last ").first())
+    }
+
+    @Test fun aWordTypedOnceCanBeSwiped() {
+        val user = UserWords.inMemory("en")
+        assertFalse(user.swipeCandidates(emptyList(), 'k', true).any { it.word == "Kermon" })
+        user.learn("Kermon")
+        assertTrue(user.swipeCandidates(emptyList(), 'k', true).any { it.word == "Kermon" })
+        assertTrue(user.swipeCandidates(emptyList(), 'k', false).isEmpty())
+        // Typing still waits for the second use before it offers the word.
+        assertTrue(user.knownWithPrefix("ker").isEmpty())
     }
 
     /** Learns a message the way the keyboard does, word by word. */

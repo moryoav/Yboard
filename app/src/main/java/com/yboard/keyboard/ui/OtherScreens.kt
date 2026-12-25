@@ -109,7 +109,7 @@ fun TypingScreen(
             NavRow(R.drawable.ic_text_fields, "Text shortcuts", "\"omw\" becomes \"On my way!\" — make your own") { onShortcuts() }
             NavRow(R.drawable.ic_book, "My words", myWordsSummary(settings)) { onMyWords() }
             SwitchRow(
-                "Learn my words", "Remember the words you type and what usually follows them (stays on this phone)",
+                "Learn my words", "Remember your words, what usually follows them and how you swipe (stays on this phone)",
                 settings.learnWords, enabled = settings.suggestions,
             ) { b -> Prefs.update { it.copy(learnWords = b) } }
             NavRow(R.drawable.ic_book, VIEW_LEARNED_WORDS, "Review and remove words in English and Hebrew", onLearnedWords)
@@ -164,7 +164,7 @@ fun TypingScreen(
         AlertDialog(
             onDismissRequest = { confirmClear = false },
             title = { Text("Clear learned words?") },
-            text = { Text("Yboard will forget the words it learned from your typing and what usually follows them, in English and Hebrew. The built-in dictionary stays.") },
+            text = { Text("Yboard will forget the words it learned from your typing, what usually follows them and how you swipe, in English and Hebrew. The built-in dictionary stays.") },
             confirmButton = {
                 TextButton(onClick = {
                     UserWords.clearAll(context)

@@ -1,14 +1,13 @@
 package com.yboard.keyboard.text
 
-/** Combines gesture geometry and model scores with an optional personal tie-breaker. */
+import kotlin.math.exp
+import kotlin.math.ln
+
+/** Picks the word of a swipe: its chance in this sentence, with your habits, against how far the path is from it. */
 object GlideRanking {
     private const val SHAPE_WINDOW = 3.0f
-    private const val SHAPE_WEIGHT = 12.0
-    private const val CONTEXT_SHAPE_WEIGHT = 5.0
-    private const val WEAK_WORD_LOG_PROBABILITY = -5.5
-    private const val CONTEXT_ADVANTAGE = 4.0
-    private const val MAX_CONTEXT_SHAPE_GAP = 2.0f
-    private const val MIN_RECOVERY_LOG_PROBABILITY = -8.0
+    private const val SHAPE_WEIGHT = 5.0
+    private const val LEAST_CHANCE = 1e-40
 
     /** Apply the geometry cutoff before scoring. Recovery matches cannot narrow the regular shortlist. */
     fun eligible(candidates: List<SwipeDecoder.Candidate>): List<SwipeDecoder.Candidate> {
@@ -27,42 +26,19 @@ object GlideRanking {
         return (if (regularBest.isFinite()) regularBest else best) + SHAPE_WINDOW
     }
 
-    fun rank(candidates: List<SwipeDecoder.Candidate>, logProbabilities: DoubleArray, user: UserWords? = null): List<String> {
+    /** Best first. [before] is the text in front of the swiped word. */
+    fun rank(
+        candidates: List<SwipeDecoder.Candidate>, logProbabilities: DoubleArray, user: UserWords? = null, before: String = "",
+    ): List<String> {
         require(candidates.size == logProbabilities.size)
         val cutoff = shapeCutoff(candidates)
-        val ordered = candidates.mapIndexedNotNull { index, candidate ->
-            val probability = logProbabilities[index]
-            if (!candidate.cost.isFinite() || candidate.cost > cutoff || !probability.isFinite() ||
-                (candidate.recovered && probability < MIN_RECOVERY_LOG_PROBABILITY)) return@mapIndexedNotNull null
-            val uses = user?.count(Dictionary.normalize(candidate.word)) ?: 0
-            Ranked(candidate, probability, probability - SHAPE_WEIGHT * candidate.cost + UserWords.rankingBonus(uses))
-        }.sortedByDescending { it.score }
-        val baseline = ordered.firstOrNull { !it.candidate.recovered } ?: ordered.firstOrNull() ?: return emptyList()
-        val winner = contextualWinner(baseline, ordered)
-        return buildList {
-            add(winner.candidate.word)
-            for (pick in ordered) if (!pick.candidate.recovered) add(pick.candidate.word)
-            for (pick in ordered) if (pick.candidate.recovered) add(pick.candidate.word)
-        }.distinct().take(4)
-    }
-
-    private data class Ranked(val candidate: SwipeDecoder.Candidate, val probability: Double, val score: Double)
-
-    private fun contextualWinner(baseline: Ranked, ordered: List<Ranked>): Ranked {
-        // Keep the ordinary geometry weighting when the word already fits the sentence.
-        // A much stronger contextual choice can challenge a weak word within a limited shape gap.
-        if (baseline.probability >= WEAK_WORD_LOG_PROBABILITY) return baseline
-        var winner = baseline
-        var best = baseline.score
-        for (alternative in ordered) {
-            val gap = alternative.candidate.cost - baseline.candidate.cost
-            if (gap > MAX_CONTEXT_SHAPE_GAP || alternative.probability - baseline.probability < CONTEXT_ADVANTAGE) continue
-            val adjusted = alternative.score + (SHAPE_WEIGHT - CONTEXT_SHAPE_WEIGHT) * gap.coerceAtLeast(0f)
-            if (adjusted > best) {
-                winner = alternative
-                best = adjusted
-            }
-        }
-        return winner
+        val personal = user?.let { PersonalChance(it, before) }
+        return candidates.mapIndexedNotNull { index, candidate ->
+            val model = logProbabilities[index]
+            if (!candidate.cost.isFinite() || candidate.cost > cutoff || !model.isFinite()) return@mapIndexedNotNull null
+            val chance = if (personal == null) model
+                else ln(personal.of(NextWords.key(candidate.word), exp(model)).coerceAtLeast(LEAST_CHANCE))
+            ScoredWord(candidate.word, chance - SHAPE_WEIGHT * candidate.cost)
+        }.sortedByDescending { it.score }.map { it.word }.distinct().take(4)
     }
 }

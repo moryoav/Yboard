@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.30.0
+
+- Added your own words and habits to swipe recognition. A word you typed once can be swiped.
+- Added a finger map. Yboard learns where your finger usually stops for each letter from swipes you keep, and compares new swipes with that.
+- Changed the balance between path and sentence, so a word that fits the sentence wins more often over one that fits the path slightly better.
+
 ## 1.29.0
 
 - Added your own words to the suggestions while typing. Names and slang appear from their second use, even without a downloaded model.

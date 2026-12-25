@@ -5,6 +5,7 @@ import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.pm.PackageManager
 import android.content.Intent
+import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
 import android.icu.text.BreakIterator
@@ -59,6 +60,7 @@ import com.yboard.keyboard.text.PredictedPunctuation
 import com.yboard.keyboard.text.PredictionContext
 import com.yboard.keyboard.text.PredictionStats
 import com.yboard.keyboard.text.SentenceContext
+import com.yboard.keyboard.text.FingerMap
 import com.yboard.keyboard.text.GlideRanking
 import com.yboard.keyboard.local.LocalQwen
 import com.yboard.keyboard.local.QwenModel
@@ -145,11 +147,17 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
     private class AutoCorrection(val original: String, val fixed: String, val separator: String)
     private var lastAutoCorrect: AutoCorrection? = null
 
-    private class SwipeCommit(val word: String, val alternatives: List<String>, val cursor: Int?, val before: String)
+    /** Kept until the word is accepted or removed, so that [map] only learns from words you kept. */
+    private class SwipePath(val map: FingerMap?, val points: List<Pt>, val keys: Map<Char, Pt>, val keyWidth: Float) {
+        fun kept(word: String) { map?.learn(word, points, keys, keyWidth) }
+    }
+    private class SwipeCommit(
+        val word: String, val alternatives: List<String>, val cursor: Int?, val before: String, val path: SwipePath,
+    )
     private data class RecentSwipe(val word: String, val before: String, val offset: Int?, val alternatives: List<String>)
     private val recentSwipes = ArrayDeque<RecentSwipe>()
     private var lastSwipe: SwipeCommit? = null
-    private data class PendingSwipe(val candidates: List<SwipeDecoder.Candidate>, val traceId: Int?)
+    private class PendingSwipe(val candidates: List<SwipeDecoder.Candidate>, val path: SwipePath, val traceId: Int?)
     private val pendingSwipes = ArrayDeque<PendingSwipe>()
     private val swipePending get() = pendingSwipes.isNotEmpty()
 
@@ -850,11 +858,23 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
         }
     }
 
+    /** How your finger moves depends on the language, one or two hands, and an upright or wide screen. */
+    private fun fingerMap(): FingerMap? {
+        if (!settings.learnWords || !learningAllowed) return null
+        val wide = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+        return FingerMap.get(this, "${layoutLanguage()} ${settings.oneHanded} ${if (wide) "wide" else "upright"}")
+    }
+
+    private fun learnFinger(swipe: SwipeCommit, word: String) {
+        if (settings.learnWords && learningAllowed) swipe.path.kept(word)
+    }
+
     private fun acceptSwipe() {
         val swipe = lastSwipe ?: return
         if (swipeWordBeforeCursor()) {
             typingTrace()?.event("glide_kept") { put("word", swipe.word) }
             learnAccepted(swipe.word, (swipe.cursor ?: selEnd) - swipe.word.length, before = swipe.before)
+            learnFinger(swipe, swipe.word)
         }
         lastSwipe = null
     }
@@ -1311,18 +1331,21 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
             showModelNote(if (model.downloading) "Downloading model…" else "Download model")
             return
         }
-        val decoded = decoder?.decodeForGlide(path, keyCenters, keyWidth).orEmpty()
+        val finger = SwipePath(fingerMap(), path, keyCenters, keyWidth)
+        val offsets = finger.map?.offsets(keyCenters, keyWidth).orEmpty()
+        val decoded = decoder?.decodeForGlide(path, keyCenters, keyWidth, offsets).orEmpty()
         val candidates = GlideRanking.eligible(decoded)
         trace?.event("glide_decoded") {
             put("gestureId", traceId)
             put("candidates", JSONArray(decoded.map {
                 JSONObject().put("word", it.word).put("cost", it.cost.takeIf(Float::isFinite)).put("recovered", it.recovered)
             }))
+            put("offsets", JSONObject(offsets.mapKeys { it.key.toString() }.mapValues { JSONArray(listOf(it.value.x, it.value.y)) }))
             put("scoredCount", candidates.size)
             put("aheadInQueue", pendingSwipes.size)
         }
         if (candidates.isEmpty()) return
-        val swipe = PendingSwipe(candidates, traceId)
+        val swipe = PendingSwipe(candidates, finger, traceId)
         if (swipePending) {
             pendingSwipes.addLast(swipe)
             return
@@ -1575,7 +1598,7 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
                 return@rank
             }
             pendingSwipes.removeFirst()
-            val ranked = result.getOrNull()?.let { GlideRanking.rank(candidates, it, personalWords()) }.orEmpty()
+            val ranked = result.getOrNull()?.let { GlideRanking.rank(candidates, it, personalWords(), before) }.orEmpty()
             trace?.event("glide_ranked") {
                 put("gestureId", swipe.traceId)
                 put("elapsedMs", SystemClock.elapsedRealtime() - started)
@@ -1634,7 +1657,7 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
             if (typed.isNotEmpty() && space.isNotEmpty())
                 learnAccepted(typed, (target.cursor ?: selEnd) - typed.length, before = before.dropLast(typed.length).takeLast(80))
             if (shift == ShiftState.ON) setShift(ShiftState.OFF)
-            lastSwipe = SwipeCommit(word, alternatives, target.cursor?.plus(insert.length), (before + space).takeLast(80))
+            lastSwipe = SwipeCommit(word, alternatives, target.cursor?.plus(insert.length), (before + space).takeLast(80), swipe.path)
             if (suggestionsAllowed) {
                 if (recentSwipes.size == 32) recentSwipes.removeFirst()
                 recentSwipes.addLast(RecentSwipe(word, (before + space).takeLast(24),
@@ -1755,7 +1778,10 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
             lastSwipe = null
             val committed = ic.deleteSurroundingText(ls.word.length, 0) && commitSpacedSuggestion(ic, word, ls.word.length)
             ic.endBatchEdit()
-            if (committed) learnSpacedSuggestion(target, word, ls.word.length)
+            if (committed) {
+                learnSpacedSuggestion(target, word, ls.word.length)
+                learnFinger(ls, word)
+            }
             currentWord = ""
             updateSuggestions()
             return
