@@ -14,12 +14,15 @@ import java.util.concurrent.CopyOnWriteArraySet
  */
 object Prefs {
     private const val FILE = "yboard"
+    /** The clipboard history has its own file, which Android's backup leaves out: copied text is often private. */
+    internal const val CLIPS_FILE = "yboard_clips"
     private const val KEY_SETTINGS = "settings"
     private const val KEY_CLIPS = "clips"
     private const val KEY_PASTED_CLIP_TIMESTAMP = "pasted_clip_timestamp"
     private const val KEY_RECENT_EMOJI = "recent_emoji"
 
     private var sp: SharedPreferences? = null
+    private var clipsFile: SharedPreferences? = null
     private val _state = MutableStateFlow(YboardSettings())
     val state: StateFlow<YboardSettings> get() = _state
     val current: YboardSettings get() = _state.value
@@ -29,7 +32,13 @@ object Prefs {
     fun init(context: Context) {
         if (sp != null) return
         val prefs = context.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE)
+        val copied = context.applicationContext.getSharedPreferences(CLIPS_FILE, Context.MODE_PRIVATE)
+        // Up to 1.36.0 the clipboard history was in the settings file. It goes from there only once it is saved.
+        prefs.getString(KEY_CLIPS, null)?.let { old ->
+            if (copied.edit().putString(KEY_CLIPS, old).commit()) prefs.edit { remove(KEY_CLIPS) }
+        }
         sp = prefs
+        clipsFile = copied
         _state.value = YboardSettings.fromJson(prefs.getString(KEY_SETTINGS, null))
     }
 
@@ -49,8 +58,8 @@ object Prefs {
 
     // ---- Clipboard history & recent emoji (small string lists) ----
 
-    fun loadList(key: String): MutableList<String> {
-        val raw = sp?.getString(key, null) ?: return mutableListOf()
+    private fun loadList(file: SharedPreferences?, key: String): MutableList<String> {
+        val raw = file?.getString(key, null) ?: return mutableListOf()
         return try {
             val arr = JSONArray(raw)
             MutableList(arr.length()) { arr.getString(it) }
@@ -59,18 +68,18 @@ object Prefs {
         }
     }
 
-    fun saveList(key: String, list: List<String>) {
-        sp?.edit()?.putString(key, JSONArray(list).toString())?.apply()
+    private fun saveList(file: SharedPreferences?, key: String, list: List<String>) {
+        file?.edit()?.putString(key, JSONArray(list).toString())?.apply()
     }
 
-    fun clips() = loadList(KEY_CLIPS)
-    fun saveClips(list: List<String>) = saveList(KEY_CLIPS, list)
+    fun clips() = loadList(clipsFile, KEY_CLIPS)
+    fun saveClips(list: List<String>) = saveList(clipsFile, KEY_CLIPS, list)
     var pastedClipTimestamp: Long
         get() = sp?.getLong(KEY_PASTED_CLIP_TIMESTAMP, 0L) ?: 0L
         set(value) { sp?.edit()?.putLong(KEY_PASTED_CLIP_TIMESTAMP, value)?.apply() }
 
-    fun recentEmoji() = loadList(KEY_RECENT_EMOJI)
-    fun saveRecentEmoji(list: List<String>) = saveList(KEY_RECENT_EMOJI, list)
+    fun recentEmoji() = loadList(sp, KEY_RECENT_EMOJI)
+    fun saveRecentEmoji(list: List<String>) = saveList(sp, KEY_RECENT_EMOJI, list)
 }
 
 /** Every text in this file, by its name. */

@@ -189,7 +189,7 @@ data class YboardSettings(
     val aiModels: AiModels = AiModels(),
     /** @ and .com keys and address suggestions in email boxes. */
     val emailHelpers: Boolean = true,
-    /** Your own email, offered in email boxes (stays on this phone). */
+    /** Your own email, offered in email boxes. */
     val myEmail: String = "",
     /** Logins from your password manager and codes from texts, in the strip (Android 11+). */
     val autofillChips: Boolean = true,

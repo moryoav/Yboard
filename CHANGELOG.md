@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.36.1
+
+- Took the clipboard history out of Android's own backup and out of transfers to a new phone, because copied text is often private. Your history on this phone is kept. Android deletes the older backup when it makes the next one.
+- Corrected the text under Your email. It said that the address stays on the phone, but Android's own backup includes it with your settings.
+
 ## 1.36.0
 
 - Reorganized the settings into four groups on the home screen: Look, Typing, AI and App. Settings search and the links from the keyboard lead to the new places.

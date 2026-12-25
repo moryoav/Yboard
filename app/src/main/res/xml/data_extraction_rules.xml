@@ -1,9 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The OpenAI key never leaves the phone in backups or phone-to-phone transfers.
+<!-- The OpenAI key and the clipboard history never leave the phone in backups or phone-to-phone transfers.
      What Yboard learned from your typing moves to a new phone directly, but not through a cloud backup. -->
 <data-extraction-rules>
     <cloud-backup>
         <exclude domain="sharedpref" path="yboard_secret.xml" />
+        <exclude domain="sharedpref" path="yboard_clips.xml" />
         <exclude domain="sharedpref" path="yboard_typing_diagnostics.xml" />
         <exclude domain="sharedpref" path="yboard_finger.xml" />
         <exclude domain="sharedpref" path="yboard_words.xml" />
@@ -11,6 +12,7 @@
     </cloud-backup>
     <device-transfer>
         <exclude domain="sharedpref" path="yboard_secret.xml" />
+        <exclude domain="sharedpref" path="yboard_clips.xml" />
         <exclude domain="sharedpref" path="yboard_typing_diagnostics.xml" />
         <exclude domain="sharedpref" path="yboard_finger.xml" />
     </device-transfer>

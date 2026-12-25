@@ -46,7 +46,7 @@ fun EmailAndPasswordsSection(settings: YboardSettings) {
             supportingText = {
                 Text(
                     if (looksWrong) "That doesn't look like a full email yet"
-                    else "Shows in the strip in email boxes, so you can type it in one tap. Stays on this phone."
+                    else "Shows in the strip in email boxes, so you can type it in one tap."
                 )
             },
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email, imeAction = ImeAction.Done),

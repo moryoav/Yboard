@@ -4,11 +4,13 @@ import com.yboard.keyboard.backup.Backup
 import com.yboard.keyboard.backup.BackupFile
 import com.yboard.keyboard.backup.UnusableBackup
 import com.yboard.keyboard.settings.BgType
+import com.yboard.keyboard.settings.Prefs
 import com.yboard.keyboard.settings.ThemePresets
 import com.yboard.keyboard.settings.YboardSettings
 import com.yboard.keyboard.text.NextWords
 import org.junit.Assert.*
 import org.junit.Test
+import java.io.File
 import java.nio.ByteBuffer
 import java.util.zip.CRC32
 import kotlin.random.Random
@@ -105,6 +107,17 @@ class BackupTest {
     private fun assertUnusable(reason: String, bytes: ByteArray) {
         val problem = assertThrows(UnusableBackup::class.java) { reopen(bytes) }
         assertTrue(problem.message, reason in problem.message.orEmpty())
+    }
+
+    @Test fun androidsOwnBackupLeavesOutWhatIsPrivate() {
+        fun leftOut(file: String, section: String) = Regex("path=\"(\\w+)\\.xml\"").findAll(
+            File("src/main/res/xml/$file.xml").readText().substringAfter("<$section>").substringBefore("</$section>")
+        ).map { it.groupValues[1] }.toSet()
+        val private = setOf("yboard_secret", Prefs.CLIPS_FILE, "yboard_finger", "yboard_typing_diagnostics")
+        val learned = setOf("yboard_words", "yboard_next")
+        assertEquals(private + learned, leftOut("backup_rules", "full-backup-content"))
+        assertEquals(private + learned, leftOut("data_extraction_rules", "cloud-backup"))
+        assertEquals(private, leftOut("data_extraction_rules", "device-transfer"))
     }
 
     private fun assertSame(other: Backup) {

@@ -8,7 +8,7 @@ A clean, customizable Android keyboard for English and Hebrew, styled after Gboa
 
 ## What's in it
 - Guided setup on a new phone: turn on Yboard, make it your keyboard and download Gemma, then optionally allow the microphone, notifications and updates. **Setup guide** on the home screen opens it again.
-- **Backup & restore** saves your settings, themes, background photos, My words, learned words and OpenAI key in one `.yboard` file, encrypted with a password you choose. Restore it on the same phone or a new one. Without the password nobody can open the file. Clipboard history, AI usage and the Gemma download are not part of it.
+- **Backup & restore** saves your settings, themes, background photos, My words, learned words and OpenAI key in one `.yboard` file, encrypted with a password you choose. Restore it on the same phone or a new one. Without the password nobody can open the file. Clipboard history, AI usage and the Gemma download are not part of it. Android's own backup leaves out the OpenAI key, the clipboard history and learned words.
 - English (QWERTY) and Hebrew layouts, symbols, number pad; 🌐 switches language
 - Looks like Gboard: the default dark theme uses Gboard's measured colors (#1E1E1E / #393939 / #444444),
   key sizes, letter size and icon sizes; Hebrew uses Gboard's layout (' - ק ר א ט ו ן ם פ, backspace

@@ -218,7 +218,7 @@ fun AboutScreen(onBack: () -> Unit, onDiagnostics: () -> Unit, updateCheckReques
                     "The words Yboard learns from it stay here too. Word predictions and swiping work without the internet.\n\n" +
                     "The AI features use your own OpenAI key. $AI_SENDS\n\n" +
                     "A backup file is encrypted with your password and goes only where you save it. Android's own backup, if it is on, " +
-                    "includes your settings, My words and clipboard history, but not your OpenAI key or learned words.\n\n" +
+                    "includes your settings and My words, but not your OpenAI key, clipboard history or learned words.\n\n" +
                     "Update checks contact GitHub without sending keyboard text or your OpenAI key. The Gemma download sends no typing text.",
                 style = MaterialTheme.typography.bodyMedium,
                 modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp),
