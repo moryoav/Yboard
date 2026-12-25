@@ -1,5 +1,6 @@
 package com.yboard.keyboard.settings
 
+import com.yboard.keyboard.usage.UsagePricing
 import org.json.JSONObject
 
 enum class AiFeature(
@@ -19,11 +20,14 @@ enum class AiFeature(
     STICKER("Sticker images", "gpt-image-2.6-flare", false, defaultEffort = "low"),
 }
 
-data class AiModel(val model: String, val effort: String = "none") {
+data class AiModel(val model: String, val effort: String = "none", val fast: Boolean = false) {
     /** Non-reasoning models do not accept a reasoning parameter. */
     val reasoning: String? get() = effort.takeUnless {
         it == "default" || model.startsWith("gpt-4") || model.startsWith("gpt-image") || model.contains("transcrib") || model == "whisper-1"
     }
+
+    /** OpenAI's Fast mode, only for models that have it. */
+    val serviceTier: String? get() = "fast".takeIf { fast && UsagePricing.fastFactor(model) != null }
 }
 
 data class AiModels(val choices: Map<AiFeature, AiModel> = emptyMap()) {
@@ -31,7 +35,8 @@ data class AiModels(val choices: Map<AiFeature, AiModel> = emptyMap()) {
     fun with(feature: AiFeature, choice: AiModel) = copy(choices = choices + (feature to choice))
     fun toJson() = JSONObject().apply {
         choices.forEach { (feature, choice) ->
-            put(feature.name, JSONObject().put("model", choice.model).put("effort", choice.effort))
+            put(feature.name, JSONObject().put("model", choice.model).put("effort", choice.effort)
+                .apply { if (choice.fast) put("fast", true) })
         }
     }
 
@@ -47,7 +52,8 @@ data class AiModels(val choices: Map<AiFeature, AiModel> = emptyMap()) {
             return AiModels(AiFeature.entries.mapNotNull { feature ->
                 val entry = o.optJSONObject(feature.name) ?: return@mapNotNull null
                 val model = entry.optString("model").trim().takeIf { it.isNotEmpty() } ?: return@mapNotNull null
-                feature to AiModel(model, entry.optString("effort").takeIf { it in efforts } ?: feature.defaultEffort)
+                feature to AiModel(model, entry.optString("effort").takeIf { it in efforts } ?: feature.defaultEffort,
+                    entry.optBoolean("fast"))
             }.toMap())
         }
     }

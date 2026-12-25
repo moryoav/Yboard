@@ -49,6 +49,36 @@ class UsageCostTest {
         assertEquals(600_750_000, UsagePricing.estimate("gpt-6.1-terra", long).total)
     }
 
+    /** OpenAI's Fast mode price list of 2026-12-25, USD per million tokens: input, cached input, output. */
+    @Test fun fastModeUsesItsOwnPublishedPrices() {
+        val published = mapOf(
+            "gpt-6.3-astra" to listOf(16.0, .80, 80.0), "gpt-6.2-astra" to listOf(16.0, .80, 80.0),
+            "gpt-6.2-sol" to listOf(4.0, .20, 20.0), "gpt-6.1-terra" to listOf(2.0, .10, 10.0),
+            "gpt-6-luna" to listOf(.20, .02, 1.0), "gpt-6-astra" to listOf(20.0, 2.0, 100.0),
+            "gpt-6.1-sol" to listOf(4.0, .20, 20.0), "gpt-6-sol" to listOf(4.0, .40, 20.0),
+            "gpt-5.6-sol" to listOf(10.0, 1.0, 60.0), "gpt-5.6-terra" to listOf(4.0, .40, 24.0),
+            "gpt-5.6-luna" to listOf(.40, .04, 2.40), "gpt-5.5" to listOf(12.50, 1.25, 75.0),
+            "gpt-5.4" to listOf(5.0, .50, 30.0), "gpt-5.4-mini" to listOf(1.50, .15, 9.0),
+            "gpt-5.3-codex" to listOf(3.50, .35, 28.0), "gpt-5.2" to listOf(3.50, .35, 28.0), "gpt-5.1" to listOf(2.50, .25, 20.0),
+            "gpt-4.1" to listOf(3.50, .875, 14.0), "gpt-4.1-mini" to listOf(.70, .175, 2.80),
+            "gpt-4o" to listOf(4.25, 2.125, 17.0), "gpt-4o-mini" to listOf(.25, .125, 1.0),
+        )
+        val u = TokenUsage(input = 2000, cached = 1000, output = 1000)
+        published.forEach { (model, prices) ->
+            val expected = prices.map { Math.round(it * 1_000_000) }
+            // Replies from models up to GPT-5.6 name Fast mode "priority".
+            for (tier in listOf("fast", "priority")) {
+                val cost = UsagePricing.estimate(model, u, tier)
+                assertEquals(model, expected, listOf(cost.input, cost.cached, cost.output))
+                assertFalse(model, cost.incomplete)
+            }
+        }
+        listOf("gpt-5.4-nano", "gpt-5", "gpt-transcribe", "gpt-image-2.6-flare", "new-unpriced-model").forEach { model ->
+            assertNull(model, UsagePricing.fastFactor(model))
+            assertTrue(model, UsagePricing.estimate(model, u, "fast").incomplete)
+        }
+    }
+
     @Test fun speechUsesItsPublishedMinuteRateAndKeepsReportedTokenCounts() {
         val reported = TokenUsage.parse(JSONObject("""{"type":"duration","seconds":120}"""))
         assertEquals(34_000_000, UsagePricing.estimate("gpt-live-transcribe", reported).total)

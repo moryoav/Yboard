@@ -43,7 +43,7 @@ A clean, customizable Android keyboard for English and Hebrew, styled after Gboa
 - Tap a suggestion while typing to accept it and insert a space. The local model supplies next-word predictions and prefix completions using the whole message.
 - Tap inside an earlier word in an editable draft to see replacements. Yboard replaces just that word when you pick a suggestion.
 - A resident model and reusable sentence context reduce repeated work while typing. See [prediction behavior, model provenance and validation](docs/predictions.md).
-- Choose a model and reasoning level for each cloud text feature in AI models. Load available model IDs from your OpenAI account.
+- Choose a model and reasoning level for each cloud text feature in AI models. Load available model IDs from your OpenAI account. Models with OpenAI's Fast mode also show a checkbox for it: quicker answers at a higher price.
 - AI usage and cost: the AI models screen shows input, output and cached token totals with USD cost estimates for today, the last 7 days and the last 30 days. A model breakdown is available. Cache-write charges and duration-billed speech are included separately.
 - AI stickers: type a message and tap **Sticker** beside the microphone, then preview, recreate or send it. Choose the image model and supported planning level in AI models. The draft is preserved. WhatsApp receives its native sticker type; other apps control how they handle the image. See [AI stickers](docs/stickers.md).
 - Slide-left-on-backspace deletes whole words.
@@ -56,7 +56,7 @@ A clean, customizable Android keyboard for English and Hebrew, styled after Gboa
 - In Voice typing, add your OpenAI API key, allow the microphone, and choose the languages you speak. The key is encrypted with Android Keystore and excluded from Android's own backups and clipboard history. A `.yboard` backup includes it, encrypted with your password.
 - Tap the keyboard microphone to record. The waveform follows the audio level. Tap the Stop button to submit the recording to `gpt-transcribe` and see the processing animation.
 - The review model receives the full transcript and active draft. It applies spoken edits and inserts dictation at the cursor or selection. For example, “It costs five thousand dollars. Change dollars to euros.” becomes “It costs 5000 euros.”
-- Change the review model and reasoning in **AI models → Dictation review**. The default is `gpt-6-luna` with High reasoning.
+- Change the review model, reasoning and Fast mode in **AI models → Dictation review**. The default is `gpt-6-luna` with High reasoning, without Fast mode.
 - Typing a key, moving the cursor, or closing the keyboard cancels voice typing. Send the finished draft using the app's Send button.
 
 ## Code map
@@ -99,6 +99,6 @@ The app checks stable public releases without GitHub credentials, compares Andro
 
 Tracking starts when the version with usage accounting first runs on a device. Earlier token usage cannot be recovered from Yboard. Only timestamps, feature/model names, token counts, speech duration and calculated charges are stored. The usage database stays in Android's private no-backup directory and survives app updates; it contains no prompts, replies, recordings or API keys. Records are retained for 90 days.
 
-Costs use the [OpenAI API price card](https://developers.openai.com/api/docs/pricing), checked on November 17, 2026, and are stored at request time. Cached input is already part of total input, and reasoning is already part of output. Ordinary input, cached reads and both cache-write lifetimes are priced once each. Current transcription models use their published per-minute rates; when the API omits duration, sent audio duration is marked as estimated.
+Costs use the [OpenAI API price card](https://developers.openai.com/api/docs/pricing), checked on December 25, 2026, and are stored at request time. Fast mode has its own prices. Cached input is already part of total input, and reasoning is already part of output. Ordinary input, cached reads and both cache-write lifetimes are priced once each. Current transcription models use their published per-minute rates; when the API omits duration, sent audio duration is marked as estimated.
 
 These figures cover this Yboard installation, not the whole OpenAI account or its bill. Missing usage, unsupported rates and interrupted requests are identified instead of being presented as fully priced. Prices can change, and the UI shows the date of the bundled price card.

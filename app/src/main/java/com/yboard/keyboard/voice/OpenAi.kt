@@ -252,7 +252,9 @@ object OpenAi {
         Revised draft: We need to buy fresh bread for dinner.
     """.trimIndent()
 
-    fun reviewRequestJson(model: String, draft: VoiceDraft, transcript: String, effort: String?): String {
+    fun reviewRequestJson(
+        model: String, draft: VoiceDraft, transcript: String, effort: String?, serviceTier: String? = null,
+    ): String {
         val input = JSONObject()
             .put("before_cursor", draft.before)
             .put("selected_text", draft.selected)
@@ -272,11 +274,12 @@ object OpenAi {
             .put("max_output_tokens", 32_768)
             .put("store", false)
             .apply { if (effort != null) put("reasoning", JSONObject().put("effort", effort)) }
+            .apply { if (serviceTier != null) put("service_tier", serviceTier) }
             .toString()
     }
 
     fun reviewDraft(key: String, draft: VoiceDraft, transcript: String, model: AiModel, onCall: (Call) -> Unit): String {
-        val request = reviewRequestJson(model.model, draft, transcript, model.reasoning)
+        val request = reviewRequestJson(model.model, draft, transcript, model.reasoning, model.serviceTier)
         val answer = textFeature(AiFeature.REVIEW, key, model, request, recordingHttp, onCall)
         return JSONObject(answer).opt("draft") as? String ?: throw ApiError(0, "Invalid revised draft")
     }
@@ -316,7 +319,7 @@ object OpenAi {
             .put("required", JSONArray().put("text"))
             .put("additionalProperties", false)
 
-    fun sprinkleRequestJson(model: String, text: String, effort: String?): String {
+    fun sprinkleRequestJson(model: String, text: String, effort: String?, serviceTier: String? = null): String {
         val body = JSONObject()
             .put("model", model)
             .put("input", JSONArray()
@@ -327,13 +330,15 @@ object OpenAi {
             .put("max_output_tokens", 3000)
             .put("store", false)
         if (effort != null) body.put("reasoning", JSONObject().put("effort", effort))
+        if (serviceTier != null) body.put("service_tier", serviceTier)
         return body.toString()
     }
 
     /** [text] with emojis added. Network call: run off the main thread. */
     fun sprinkle(key: String, text: String): String {
         val choice = Prefs.current.aiModels[AiFeature.SPRINKLE]
-        val out = textFeature(AiFeature.SPRINKLE, key, choice, sprinkleRequestJson(choice.model, text, choice.reasoning))
+        val request = sprinkleRequestJson(choice.model, text, choice.reasoning, choice.serviceTier)
+        val out = textFeature(AiFeature.SPRINKLE, key, choice, request)
         return JSONObject(out).optString("text")
     }
 
@@ -362,7 +367,9 @@ object OpenAi {
             .put("required", JSONArray().put("pairs"))
             .put("additionalProperties", false)
 
-    fun spellingRequestJson(model: String, words: List<String>, theirWords: List<String>, effort: String?): String {
+    fun spellingRequestJson(
+        model: String, words: List<String>, theirWords: List<String>, effort: String?, serviceTier: String? = null,
+    ): String {
         val user = JSONObject().put("words", JSONArray(words)).put("their_words", JSONArray(theirWords))
         val body = JSONObject()
             .put("model", model)
@@ -374,13 +381,15 @@ object OpenAi {
             .put("max_output_tokens", 2000)
             .put("store", false)
         if (effort != null) body.put("reasoning", JSONObject().put("effort", effort))
+        if (serviceTier != null) body.put("service_tier", serviceTier)
         return body.toString()
     }
 
     /** Each of [words] written in the other language (word -> other spelling). Network call. */
     fun otherSpellings(key: String, words: List<String>, theirWords: List<String>): Map<String, String> {
         val choice = Prefs.current.aiModels[AiFeature.SPELLING]
-        val out = textFeature(AiFeature.SPELLING, key, choice, spellingRequestJson(choice.model, words, theirWords, choice.reasoning))
+        val request = spellingRequestJson(choice.model, words, theirWords, choice.reasoning, choice.serviceTier)
+        val out = textFeature(AiFeature.SPELLING, key, choice, request)
         val arr = JSONObject(out).optJSONArray("pairs") ?: return emptyMap()
         val asked = words.toSet()
         return (0 until arr.length()).mapNotNull { i ->
@@ -395,11 +404,8 @@ object OpenAi {
         feature: AiFeature, key: String, choice: AiModel, json: String,
         client: OkHttpClient = aiHttp, onCall: (Call) -> Unit = {},
     ): String {
-        val start = SystemClock.elapsedRealtime()
         try {
-            val answer = responsesCall(feature, key, choice.model, choice.reasoning, json, client, onCall)
-            AiStatus.report(feature, "${choice.model}: replied in ${SystemClock.elapsedRealtime() - start} ms")
-            return answer
+            return responsesCall(feature, key, choice.model, choice.reasoning, json, client, onCall)
         } catch (e: Exception) {
             if (e is ApiError) AiStatus.report(feature, "${choice.model}: ${friendly(e)}")
             else AiStatus.report(feature, "${choice.model}: request interrupted or timed out")
@@ -431,14 +437,19 @@ object OpenAi {
                 throw ApiError(r.code, msg)
             }
             val root = JSONObject(text ?: "{}")
-            UsageStore.record(feature, root.optString("model").ifBlank { model }, TokenUsage.parse(root.optJSONObject("usage")),
-                root.optString("service_tier", "default"))
+            // The speed OpenAI really used. A busy moment can turn a Fast request into a normal one, at the normal price.
+            val served = root.optString("service_tier", "default")
+            UsageStore.record(feature, root.optString("model").ifBlank { model }, TokenUsage.parse(root.optJSONObject("usage")), served)
             recorded = true
-            Log.i(TAG, "ai $model effort=$effort -> OK in ${ms}ms, status=${root.optString("status")}")
+            Log.i(TAG, "ai $model effort=$effort tier=$served -> OK in ${ms}ms, status=${root.optString("status")}")
             if (feature == AiFeature.REVIEW && root.optString("status") != "completed") {
                 throw ApiError(0, "The dictation review ended early.")
             }
-            return outputText(root) ?: throw ApiError(0, "empty answer")
+            val answer = outputText(root) ?: throw ApiError(0, "empty answer")
+            // Up to GPT-5.6, OpenAI calls Fast mode by its old name in the reply.
+            val fast = served == "fast" || served == "priority"
+            AiStatus.report(feature, "$model: replied in $ms ms" + if (fast) " in Fast mode" else "")
+            return answer
         } } finally {
             if (possiblyBilled && !recorded) UsageStore.record(feature, model, TokenUsage(reported = false))
         }

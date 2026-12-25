@@ -96,7 +96,7 @@ object SettingsIndex {
         SettingEntry("Next-word predictions", Screen.TYPING, "$TYPING › Suggestions", "predict next word"),
         SettingEntry("Local predictions", Screen.AI_MODELS, Screen.AI_MODELS.title, "gemma llm ai offline download model typing swipe prediction context"),
         SettingEntry("AI models", Screen.AI_MODELS, "AI models", "model reasoning thinking effort prediction voice transcription", null),
-        SettingEntry("Dictation review", Screen.AI_MODELS, "AI models", "voice dictation editing model reasoning"),
+        SettingEntry("Dictation review", Screen.AI_MODELS, "AI models", "voice dictation editing model reasoning fast mode speed"),
         SettingEntry("AI usage & cost", Screen.AI_MODELS, "AI models › Usage & estimated cost", "tokens input output cached cost price day week month spending usage", "Usage & estimated cost"),
         SettingEntry("Text shortcuts", Screen.SHORTCUTS, TYPING, "shortcuts omw abbreviation expand קיצורים", null),
         SettingEntry("My words", Screen.MY_WORDS, TYPING, "dictionary names slang add word personal מילים מילון", null),

@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.35.0
+
+- Added a Fast mode checkbox to the model settings of Dictation review, Emoji sprinkle and Name spellings. It appears when the chosen model supports it. OpenAI answers quicker and charges more, for most models twice the price. It is off until you tick it.
+- Updated the OpenAI prices behind the cost estimate. It now covers Fast mode, GPT-6.2 Sol, GPT-6.2 Astra and GPT-6.3 Astra, and uses the current price of GPT-5.6 Sol.
+- Fixed the Save button of the model settings disappearing behind the keyboard when the text is large.
+
 ## 1.34.0
 
 - Changed the local model to a version of Gemma 3 270M cut to English and Hebrew. It takes 123 MB instead of 241 MB and makes suggestions and swipes faster. It is as good as before in Hebrew and slightly weaker with rare English words.

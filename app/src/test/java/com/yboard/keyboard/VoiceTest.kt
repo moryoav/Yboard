@@ -46,6 +46,18 @@ class VoiceTest {
         assertFalse(JSONObject(noReasoning).has("reasoning"))
     }
 
+    @Test fun fastModeIsRequestedOnlyWhenTickedForAModelThatHasIt() {
+        fun tier(choice: AiModel): Any? = listOf(
+            OpenAi.reviewRequestJson(choice.model, VoiceDraft("", 0, 0), "Hello", choice.reasoning, choice.serviceTier),
+            OpenAi.sprinkleRequestJson(choice.model, "Hello", choice.reasoning, choice.serviceTier),
+            OpenAi.spellingRequestJson(choice.model, listOf("Yoav"), emptyList(), choice.reasoning, choice.serviceTier),
+        ).map { JSONObject(it).opt("service_tier") }.distinct().single()
+        assertEquals("fast", tier(AiModel("gpt-6-luna", "high", fast = true)))
+        assertEquals("fast", tier(AiModel("gpt-6-luna-2026-10-26", "high", fast = true)))
+        assertNull(tier(AiModel("gpt-6-luna", "high")))
+        assertNull(tier(AiModel("gpt-5.4-nano", "low", fast = true)))
+    }
+
     @Test fun speechPromptKeepsTheWordsNeededForReview() {
         val prompt = OpenAi.speechPrompt(emptyList())
         assertTrue(prompt.contains("Add punctuation automatically"))

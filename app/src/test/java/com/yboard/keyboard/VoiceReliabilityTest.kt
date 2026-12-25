@@ -28,6 +28,13 @@ class VoiceReliabilityTest {
         assertFalse("none" in AiModels.effortsFor("gpt-6.2-sol"))
     }
 
+    @Test fun fastModeSurvivesRestartAndStaysOffInOldSettings() {
+        val chosen = YboardSettings(aiModels = AiModels().with(AiFeature.REVIEW, AiModel("gpt-6-luna", "high", fast = true)))
+        assertEquals(chosen, YboardSettings.fromJson(chosen.toJson()))
+        val old = YboardSettings.fromJson("""{"aiModels":{"REVIEW":{"model":"gpt-6-luna","effort":"high"}}}""")
+        assertEquals(AiModel("gpt-6-luna", "high", fast = false), old.aiModels[AiFeature.REVIEW])
+    }
+
     @Test fun reviewChangesOnlyTheNecessaryRange() {
         val original = "Here is the price.\n5000 dollars. תודה"
         val revised = "Here is the price.\n5000 euros. תודה"

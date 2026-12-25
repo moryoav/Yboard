@@ -1,24 +1,34 @@
 package com.yboard.keyboard.ui
 
+import android.view.WindowManager
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogWindowProvider
 import com.yboard.keyboard.R
 import com.yboard.keyboard.settings.*
+import com.yboard.keyboard.usage.UsagePricing
 import com.yboard.keyboard.voice.ApiKeyStore
 import com.yboard.keyboard.voice.OpenAi
 import com.yboard.keyboard.voice.AiStatus
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.text.DecimalFormat
 
 @Composable
 fun AiModelsScreen(settings: YboardSettings, onBack: () -> Unit) {
@@ -37,7 +47,7 @@ fun AiModelsScreen(settings: YboardSettings, onBack: () -> Unit) {
             listOf(AiFeature.REVIEW, AiFeature.SPRINKLE, AiFeature.SPELLING).forEach { feature ->
                 val choice = settings.aiModels[feature]
                 NavRow(R.drawable.ic_tune, feature.title,
-                    "${choice.model} · Reasoning: ${reasoningLabel(choice)}") { editing = feature }
+                    "${choice.model} · Reasoning: ${reasoningLabel(choice)}" + if (choice.serviceTier != null) " · Fast mode" else "") { editing = feature }
                 statuses[feature]?.let { HintText(it) }
             }
         }
@@ -78,6 +88,8 @@ fun AiModelsScreen(settings: YboardSettings, onBack: () -> Unit) {
         var model by remember(feature) { mutableStateOf(choice.model) }
         var effort by remember(feature) { mutableStateOf(choice.effort) }
         var effortMenu by remember { mutableStateOf(false) }
+        var fast by remember(feature) { mutableStateOf(choice.fast) }
+        val fastFactor = if (feature.text) UsagePricing.fastFactor(model) else null
         val noReasoning = !feature.text || model.startsWith("gpt-4")
         val image = feature == AiFeature.STICKER
         val imagePlanning = image && model.startsWith("gpt-image-2.6")
@@ -88,7 +100,11 @@ fun AiModelsScreen(settings: YboardSettings, onBack: () -> Unit) {
             onDismissRequest = { editing = null },
             title = { Text(feature.title) },
             text = {
-                Column {
+                // Fits the dialog into the space above the keyboard, which would cover Save otherwise.
+                val window = (LocalView.current.parent as? DialogWindowProvider)?.window
+                @Suppress("DEPRECATION")
+                LaunchedEffect(window) { window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE) }
+                Column(Modifier.verticalScroll(rememberScrollState())) {
                     OutlinedTextField(model, { model = it.trim() }, label = { Text("Model ID or search") },
                         singleLine = true, modifier = Modifier.fillMaxWidth(),
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii, autoCorrect = false))
@@ -118,6 +134,18 @@ fun AiModelsScreen(settings: YboardSettings, onBack: () -> Unit) {
                             }
                         }
                     }
+                    if (fastFactor != null) Row(
+                        Modifier.fillMaxWidth().padding(top = 8.dp)
+                            .toggleable(fast, role = Role.Checkbox, onValueChange = { fast = it }).padding(vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Checkbox(checked = fast, onCheckedChange = null)
+                        Column(Modifier.padding(start = 12.dp)) {
+                            Text("Fast mode", style = MaterialTheme.typography.bodyLarge)
+                            val price = if (fastFactor == 2.0) "twice" else DecimalFormat("0.##").format(fastFactor) + " times"
+                            Text("Quicker answers from the same model, at $price the price.", style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
                     Text(if (image) "Use a GPT Image model. An unsupported model or planning level reports an API error; Yboard keeps your selection."
                         else "An unsupported model or reasoning level will report an API error. Yboard keeps your selection.",
                         style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 8.dp))
@@ -125,7 +153,7 @@ fun AiModelsScreen(settings: YboardSettings, onBack: () -> Unit) {
             },
             confirmButton = {
                 TextButton(onClick = {
-                    Prefs.update { it.copy(aiModels = it.aiModels.with(feature, AiModel(model, selectedEffort))) }
+                    Prefs.update { it.copy(aiModels = it.aiModels.with(feature, AiModel(model, selectedEffort, fast && fastFactor != null))) }
                     editing = null
                 }, enabled = model.isNotBlank() && model.none { it.isWhitespace() }) { Text("Save") }
             },
