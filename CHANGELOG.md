@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.28.0
+
+- Removed Personal Gemma, including email sign-in, training draft sync, and automatic model updates. Predictions and swipe typing continue on the device with Gemma 3 270M.
+- Updating deletes the personal model, the saved sign-in, and any drafts still waiting to be sent.
+
 ## 1.27.0
 
 - Removed the Qwen3 and Qwen3.5 local models. Gemma 3 270M is now the only on-device model for predictions and swipe typing.

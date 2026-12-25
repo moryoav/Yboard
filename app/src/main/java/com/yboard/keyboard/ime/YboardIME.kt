@@ -61,7 +61,6 @@ import com.yboard.keyboard.text.PredictionStats
 import com.yboard.keyboard.text.SentenceContext
 import com.yboard.keyboard.text.GlideRanking
 import com.yboard.keyboard.local.LocalQwen
-import com.yboard.keyboard.local.PersonalGemma
 import com.yboard.keyboard.local.QwenModel
 import com.yboard.keyboard.text.Pt
 import com.yboard.keyboard.text.ScoredWord
@@ -98,7 +97,6 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
     private var suggestionSpace: SuggestionSpace? = null
     private var editorInfo: EditorInfo? = null
     private var trace: TypingTrace? = null
-    private val trainingDraft = TrainingDraftCapture()
     private var traceViewActive = false
     private var traceRestarting = false
     private var selecting = false
@@ -224,7 +222,6 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
         imageWorker.shutdownNow()
         endVoice()
         stopTrace()
-        trainingDraft.finish()
         cancelAiPredictions()
         if (Build.VERSION.SDK_INT >= 31) {
             try { getSystemService(WindowManager::class.java)?.removeCrossWindowBlurEnabledListener(blurListener) } catch (_: Exception) {}
@@ -367,7 +364,6 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
         traceViewActive = true
         traceRestarting = restarting
         typingTrace()?.let(::traceConfiguration)
-        trainingDraft.start(info, currentInputConnection, restarting)
         lastAutoCorrect = null
         lastSwipe = null
         clearReplacementSession()
@@ -396,7 +392,6 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
         stripBefore = null
         root?.keyboard?.cancelAllPointers()
         stopTrace()
-        trainingDraft.finish()
         super.onFinishInputView(finishingInput)
     }
 
@@ -411,7 +406,6 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
         closeSticker()
         endVoice()
         stopTrace()
-        trainingDraft.finish()
         super.onFinishInput()
         cancelAiPredictions()
         qwenResult = null
@@ -473,7 +467,6 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
     ) {
         super.onUpdateSelection(oldSelStart, oldSelEnd, newSelStart, newSelEnd, candidatesStart, candidatesEnd)
         typingTrace()?.selection(currentInputConnection, oldSelStart, oldSelEnd, newSelStart, newSelEnd)
-        trainingDraft.selection(currentInputConnection, newSelStart, newSelEnd)
         selStart = newSelStart
         selEnd = newSelEnd
         if (oldSelEnd != newSelEnd) {
@@ -538,18 +531,17 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
         put("learnWords", settings.learnWords)
         put("suggestionsAllowedInField", suggestionsAllowed)
         put("personalizationAllowedInField", learningAllowed)
-        put("model", if (PersonalGemma.activeDigest(QwenModel.selected) != null) "Personal Gemma" else QwenModel.selected.label)
+        put("model", QwenModel.selected.label)
         put("modelReady", QwenModel.selectedState.ready)
     }
 
     private fun traceConnection(connection: InputConnection, source: String, relatedId: Int? = null): InputConnection =
-        trainingDraft.wrap(typingTrace()?.wrap(connection, source, relatedId) ?: connection, source)
+        typingTrace()?.wrap(connection, source, relatedId) ?: connection
 
     private fun traceEditorAction(source: String, operation: String, action: () -> Unit) {
         val trace = typingTrace()
         val connection = currentInputConnection
-        if (trace == null || connection == null) trainingDraft.observeKeyEvent(connection, source, action)
-        else trace.observe(connection, source, operation) { trainingDraft.observeKeyEvent(connection, source, action) }
+        if (trace == null || connection == null) action() else trace.observe(connection, source, operation, action)
     }
 
     // ----------------------------------------------------------- word engine
@@ -673,16 +665,13 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
     private var modelNoteAction = false
     private var predictionModel = QwenModel.selected
     private var predictionModelReady = QwenModel.selectedState.ready
-    private var predictionAdapter = PersonalGemma.activeDigest(predictionModel)
     private val modelListener: () -> Unit = {
         val catalog = QwenModel.state.value
         val selected = catalog.selected
         val ready = catalog[selected].ready
-        val adapter = PersonalGemma.activeDigest(selected)
-        if (predictionModel != selected || predictionModelReady != ready || predictionAdapter != adapter) {
+        if (predictionModel != selected || predictionModelReady != ready) {
             predictionModel = selected
             predictionModelReady = ready
-            predictionAdapter = adapter
             cancelAiPredictions()
             qwenInput = null
             qwenResult = null

@@ -10,7 +10,9 @@ screen to resume contextual predictions and glide typing.
 
 Versions before 1.27 also offered Qwen3-0.6B-Base and Qwen3.5-0.8B-Base. A phone with
 only a Qwen model keeps using it until Gemma is downloaded. Yboard then switches to
-Gemma and deletes the Qwen files.
+Gemma and deletes the Qwen files. Versions 1.23 to 1.27 could also add a personal
+adapter trained on a home server. Later versions delete the adapter, its sign-in, and
+any drafts that were waiting to be sent.
 
 While typing, the built-in English and Hebrew dictionaries can complete a prefix of
 3 to 32 characters when the local model has no matching extension. They also
@@ -25,15 +27,6 @@ Explicitly choosing a suggestion counts more than keeping an automatic glide
 guess. When you edit a recently learned word in the same field, Yboard removes the
 count from that occurrence and learns the corrected spelling when you finish the edit.
 Historical cloud prediction usage remains readable.
-
-## Personal Gemma
-
-Under **AI models → Personal Gemma**, enter the download key from the
-[Unraid trainer](../tuner/README.md). Download the personal model, then enable
-**Use Personal Gemma**. It uses the downloaded Gemma 3 270M Base with a small
-adapter trained on your writing. **Check for model update** installs a newer
-verified adapter when available. Switch Personal Gemma off to use the base
-model with its original weights.
 
 ## Context and latency
 

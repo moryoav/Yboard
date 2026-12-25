@@ -1,12 +1,21 @@
 package com.yboard.keyboard
 
 import android.app.Instrumentation
+import android.app.job.JobInfo
+import android.app.job.JobScheduler
+import android.content.ComponentName
+import android.content.Context
+import android.database.sqlite.SQLiteDatabase
 import android.os.SystemClock
 import com.yboard.keyboard.local.LocalQwen
+import com.yboard.keyboard.local.PersonalGemmaCleanup
 import com.yboard.keyboard.local.QwenModel
+import com.yboard.keyboard.settings.SecretCipher
+import com.yboard.keyboard.update.UpdateCheckJob
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.security.KeyStore
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
@@ -53,6 +62,37 @@ internal object QwenChecks {
         check(LocalQwen.status.value.model == model)
         return "${model.label} public model download, pause, resume, size and SHA-256 verification passed" +
             retired?.let { "; replaced ${it.label}" }.orEmpty()
+    }
+
+    /** Recreates what versions 1.23 to 1.27 stored, with synthetic content. */
+    fun personalGemmaCleanup(instrumentation: Instrumentation): String {
+        val context = instrumentation.targetContext
+        val scheduler = context.getSystemService(JobScheduler::class.java)
+        val drafts = File(context.noBackupFilesDir, "training-drafts.sqlite3")
+        val folder = File(context.noBackupFilesDir, "personal-gemma").apply { mkdirs() }
+        File(folder, "synthetic.gguf").writeText("synthetic")
+        SQLiteDatabase.openOrCreateDatabase(drafts, null).use { it.execSQL("CREATE TABLE IF NOT EXISTS drafts(text TEXT)") }
+        val settings = listOf("yboard_personal_model", "yboard_training_sync")
+        settings.forEach { context.getSharedPreferences(it, Context.MODE_PRIVATE).edit().putBoolean("synthetic", true).commit() }
+        for (id in 482..484) scheduler.schedule(JobInfo.Builder(id, ComponentName(context, UpdateCheckJob::class.java))
+            .setMinimumLatency(TimeUnit.DAYS.toMillis(1)).build())
+        val others = scheduler.allPendingJobs.map { it.id } - (482..484)
+        val store = File(context.noBackupFilesDir, "qwen").list().orEmpty().sorted()
+        val signIn = SecretCipher("yboard_personal_gemma_access").encrypt("synthetic")
+        val kept = SecretCipher("yboard_cleanup_check").encrypt("synthetic")
+        checkNotNull(PersonalGemmaCleanup.run(context)).join(10_000)
+        check(!folder.exists() && !drafts.exists()) { "Personal Gemma files remain" }
+        settings.forEach { check(!File(context.dataDir, "shared_prefs/$it.xml").exists()) { "$it remains" } }
+        check(scheduler.allPendingJobs.map { it.id }.sorted() == others.sorted()) { "Unexpected scheduled jobs" }
+        check(File(context.noBackupFilesDir, "qwen").list().orEmpty().sorted() == store) { "The base model changed" }
+        check(runCatching { SecretCipher("yboard_personal_gemma_access").decrypt(signIn) }.isFailure) { "The sign-in key remains" }
+        check(SecretCipher("yboard_cleanup_check").decrypt(kept) == "synthetic") { "Another key was removed" }
+        KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.run {
+            deleteEntry("yboard_personal_gemma_access")
+            deleteEntry("yboard_cleanup_check")
+        }
+        check(PersonalGemmaCleanup.run(context) == null)
+        return "Personal Gemma drafts, model, sign-in, settings and jobs removed; base model, other keys and other jobs kept"
     }
 
     fun core(instrumentation: Instrumentation, importPath: String?): String {

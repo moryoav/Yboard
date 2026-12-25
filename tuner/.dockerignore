@@ -1,9 +1,0 @@
-__pycache__/
-**/__pycache__/
-.env
-.env.*
-data/
-*.jsonl
-*.jsonl.txt
-*.gguf
-*.safetensors

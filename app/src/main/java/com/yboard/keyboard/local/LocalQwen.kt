@@ -40,7 +40,6 @@ object LocalQwen {
     private var onRankCancelled: (() -> Unit)? = null
     private var handle = 0L // worker thread only
     private var loadedModel: QwenModel.Variant? = null // worker thread only
-    private var loadedAdapter: String? = null // worker thread only
     @Volatile private var clearPending = false
     @Volatile private var releasePending = false
 
@@ -56,15 +55,13 @@ object LocalQwen {
     private fun ensureLoaded(model: QwenModel.Variant) {
         applyMaintenance()
         check(QwenModel.state.value[model].ready) { "Download the model under Yboard → AI models → Local predictions." }
-        val adapter = PersonalGemma.activeFile(model)?.absolutePath
-        if (loadedModel == model && loadedAdapter == adapter) return
+        if (loadedModel == model) return
         closeModel()
         mutable.value = Status(loading = true, model = model)
         val threads = (Runtime.getRuntime().availableProcessors() - 1).coerceIn(1, 4)
-        handle = QwenNative.load(QwenModel.file(model).absolutePath, threads, adapter)
+        handle = QwenNative.load(QwenModel.file(model).absolutePath, threads)
         check(handle != 0L) { "The model could not be loaded on this device." }
         loadedModel = model
-        loadedAdapter = adapter
         mutable.value = Status(loaded = true, model = model)
     }
     fun warmUp(context: Context) {
@@ -93,7 +90,6 @@ object LocalQwen {
         if (handle != 0L) QwenNative.close(handle)
         handle = 0L
         loadedModel = null
-        loadedAdapter = null
     }
     private fun applyMaintenance() {
         synchronized(this) {

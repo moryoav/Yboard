@@ -37,8 +37,8 @@ class KeyboardSmokeInstrumentation : Instrumentation() {
                 result.putString("result", QwenChecks.core(this, args.getString("model")))
             } else if (mode == "qwen_download") {
                 result.putString("result", QwenChecks.download(this))
-            } else if (mode == "personal_gemma" || mode == "personal_gemma_reopen") {
-                result.putString("result", PersonalGemmaChecks.run(this, mode.endsWith("reopen")))
+            } else if (mode == "personal_gemma_cleanup") {
+                result.putString("result", QwenChecks.personalGemmaCleanup(this))
             } else if (mode == "prediction_benchmark") {
                 result.putString("result", QwenChecks.benchmark(this))
             } else if (mode == "glide_rank_benchmark") {
@@ -57,10 +57,6 @@ class KeyboardSmokeInstrumentation : Instrumentation() {
                 result.putString("result", PredictionImeChecks(this).checkCorrectionLearning())
             } else if (mode == "typing_diagnostics") {
                 result.putString("result", PredictionImeChecks(this).checkTypingDiagnostics())
-            } else if (mode == "personal_gemma_sign_in") {
-                result.putString("result", PersonalGemmaChecks.checkSignIn(this))
-            } else if (mode == "training_draft_sync") {
-                result.putString("result", TrainingDraftChecks.run(this))
             } else if (mode == "typing_diagnostics_capacity") {
                 result.putString("result", checkTypingDiagnosticsCapacity())
             } else if (mode == "composer_toolbar") {
