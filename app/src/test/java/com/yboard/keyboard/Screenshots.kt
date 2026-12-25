@@ -24,6 +24,7 @@ import com.yboard.keyboard.keyboard.Layouts
 import com.yboard.keyboard.keyboard.Mode
 import com.yboard.keyboard.keyboard.ShiftState
 import com.yboard.keyboard.keyboard.ThemesPanel
+import com.yboard.keyboard.local.QwenModel
 import com.yboard.keyboard.settings.ToolbarShortcut
 import com.yboard.keyboard.settings.KeyStyle
 import com.yboard.keyboard.settings.OneHanded
@@ -60,6 +61,16 @@ class AppScreensLight {
 
     @Test fun onlyYboardCard() = paparazzi.snapshot {
         Wrap { com.yboard.keyboard.ui.OnlyYboardCard(listOf("Gboard")) {} }
+    }
+
+    @Test fun smallerGemmaCard() = paparazzi.snapshot {
+        Wrap {
+            androidx.compose.foundation.layout.Column {
+                for (state in listOf(QwenModel.State(), QwenModel.State(downloading = true, bytes = 41_000_000))) {
+                    com.yboard.keyboard.ui.SmallerGemmaCard(QwenModel.Variant.GEMMA_FULL, state) {}
+                }
+            }
+        }
     }
 
     @Test fun themes() = paparazzi.snapshot {

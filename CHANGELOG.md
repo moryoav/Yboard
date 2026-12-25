@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.34.0
+
+- Changed the local model to a version of Gemma 3 270M cut to English and Hebrew. It takes 123 MB instead of 241 MB and makes suggestions and swipes faster. It is as good as before in Hebrew and slightly weaker with rare English words.
+- Added an offer on the home screen for phones with the full Gemma. They keep using it until the new one is downloaded. Yboard then deletes the old file.
+
 ## 1.33.1
 
 - Fixed the `.com` key in email boxes. Its text now fits the key, and so do its preview and the choices you get by holding it.

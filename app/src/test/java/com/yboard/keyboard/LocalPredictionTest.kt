@@ -26,6 +26,23 @@ class LocalPredictionTest {
         assertEquals(empty, replaced.withGemma(State()))
     }
 
+    @Test fun theFullGemmaOfAnEarlierVersionStaysInUseAndTheSetupIsContentWithIt() {
+        // Versions before 1.27 could leave several models. From then on Gemma was used, whatever had been chosen before.
+        val left = listOf(Variant.GEMMA_FULL, Variant.QWEN3, Variant.QWEN35)
+        assertEquals(Variant.GEMMA_FULL, Catalog(left, chosen = "QWEN35").selected)
+        assertEquals(Variant.QWEN35, Catalog(left - Variant.GEMMA_FULL, chosen = "QWEN35").selected)
+        assertEquals(Variant.QWEN3, Catalog(left - Variant.GEMMA_FULL, chosen = null).selected)
+        assertEquals(Catalog(), Catalog(emptyList(), chosen = "QWEN35"))
+
+        val full = Catalog(left, chosen = null)
+        assertTrue(full.setup.ready)
+        assertFalse(full.gemma.ready)
+        assertTrue(full.withGemma(State(downloading = true, bytes = 1)).setup.ready)
+        assertEquals(State(ready = true), full.withGemma(State(ready = true)).setup)
+        assertFalse(Catalog(retired = Variant.QWEN3).setup.ready)
+        assertFalse(Catalog().setup.ready)
+    }
+
     @Test fun fullSentenceSurvivesTheOldContextLimit() {
         val sentence = "I remember " + "the very long conversation about our plans ".repeat(30)
         val input = SentenceContext.capture(sentence + "tom", sentence.length + 3)

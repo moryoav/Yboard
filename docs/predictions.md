@@ -1,9 +1,9 @@
 # Local word predictions
 
-Typing and swipe ranking use Gemma 3 270M Base. The setup on a new phone downloads it,
-and **AI models → Local predictions** does so at any time. It runs through the pinned
-llama.cpp runtime on the device. The download is verified by size and SHA-256 and stays
-in private no-backup storage across app updates.
+Typing and swipe ranking use Gemma 3 270M Base, cut to English and Hebrew. The setup on a
+new phone downloads it (123 MB), and **AI models → Local predictions** does so at any time.
+It runs through the pinned llama.cpp runtime on the device. The download is verified by size
+and SHA-256 and stays in private no-backup storage across app updates.
 
 The download continues after you leave the app or the screen turns off, and a notification
 shows its progress. After a loss of connection Yboard keeps trying for about a minute. When
@@ -13,9 +13,10 @@ arrived is kept.
 Use **Remove** next to the model to free its storage. Download it again from the same
 screen to resume contextual predictions and glide typing.
 
-Versions before 1.27 also offered Qwen3-0.6B-Base and Qwen3.5-0.8B-Base. A phone with
-only a Qwen model keeps using it until Gemma is downloaded. Yboard then switches to
-Gemma and deletes the Qwen files. Versions 1.23 to 1.27 could also add a personal
+Versions before 1.34 used the full Gemma 3 270M Base (241 MB), and versions before 1.27
+also offered Qwen3-0.6B-Base and Qwen3.5-0.8B-Base. A phone with one of these keeps using
+it until the cut Gemma is downloaded. The home screen offers the download. Yboard then
+switches to the new file and deletes the old one. Versions 1.23 to 1.27 could also add a personal
 adapter trained on a home server. Later versions delete the adapter, its sign-in, and
 any drafts that were waiting to be sent.
 
@@ -100,13 +101,34 @@ prediction inference. Context is cleared when the input session ends. A missing 
 or inference error shows a status when the strip has no suggestions. Keyboard text
 and predictions are not logged or persisted by the model engine.
 
+## The cut model
+
+Gemma cuts text into 262,144 word pieces for many languages. The table with one row for each
+piece makes up three quarters of its weights, and the model goes through all of it for every
+suggestion. [`scripts/trim-gemma.py`](../scripts/trim-gemma.py) keeps 93,951 pieces:
+
+- everything the English and Hebrew dictionaries of the app need
+- all Hebrew pieces and the 40,000 most common Latin ones
+- digits, signs, emoji and other single characters, except those of other scripts
+- control pieces and single bytes, which can still spell any text
+
+Nothing is trained, and all weights that stay are the original ones. The engine needs
+a third to a half less time for the same request, depending on the processor.
+
+The two were compared on recent public messages of 15 English and 6 Hebrew writers, with
+learning off. The next word was among the three suggestions in 41.6% of the English places
+(full model: 41.3%) and in 14.4% of the Hebrew ones (14.4%). Hebrew text is as likely to the
+cut model as to the full one. English text is slightly less likely, by 2.5% in bits per letter,
+mainly because of rare and technical words that it now spells in smaller pieces.
+
 ## Model provenance
 
 - Runtime: [llama.cpp](https://github.com/ggml-org/llama.cpp/tree/2d8a32502909ca065c41c4cf5f2fb1c427c047fc), MIT.
-- Gemma 3 270M Base uses [ggml-org's pinned Q4_0 GGUF](https://huggingface.co/ggml-org/gemma-3-270m-qat-GGUF/tree/455826a6464d1f352ff560df17f6f9eeec230082), from [Google's pretrained QAT checkpoint](https://huggingface.co/google/gemma-3-270m-qat-q4_0-unquantized). It is 241,409,024 bytes. SHA-256 `0c4a546e737759fd7c60f4c34704f12cc3273222ba44a5bc3d6ba9d6053a9f9f`.
+- Full model: [ggml-org's pinned Q4_0 GGUF](https://huggingface.co/ggml-org/gemma-3-270m-qat-GGUF/tree/455826a6464d1f352ff560df17f6f9eeec230082) of Gemma 3 270M Base, from [Google's pretrained QAT checkpoint](https://huggingface.co/google/gemma-3-270m-qat-q4_0-unquantized). It is 241,409,024 bytes. SHA-256 `0c4a546e737759fd7c60f4c34704f12cc3273222ba44a5bc3d6ba9d6053a9f9f`.
+- Cut model: `gemma-3-270m-qat-Q4_0-en-he.gguf`, made from it by `scripts/trim-gemma.py`. It is 122,794,432 bytes. SHA-256 `335076a0a6e6e590f73f12f1db287078b4fec21fbfcf13dcda96b86cb017f813`.
 - Gemma's first download requires agreement to the [Gemma Terms of Use](https://gemma.ai/resources/terms/), which incorporate the [Gemma Prohibited Use Policy](https://gemma.ai/resources/prohibited_use_policy/). The terms and notice ship in `assets/licenses/` alongside the runtime license.
 
-The app downloads Gemma directly from the pinned ggml-org revision on Hugging Face.
+The app downloads the cut model from a [GitHub release of its own](https://github.com/moryoav/Yboard/releases/tag/gemma-3-270m-en-he), which also holds the terms and the notice.
 
 ## Validation
 
@@ -114,7 +136,7 @@ The app downloads Gemma directly from the pinned ggml-org revision on Hugging Fa
 absolute cursor anchors, frequency-independent geometry and model/shape ranking.
 `qwen_core` instrumentation runs actual local English/Hebrew completion, ambiguous
 swipe word scoring and cancellation. `qwen_download` checks the public download, pause,
-resume and verification, and the switch from a Qwen model left by an earlier version.
+resume and verification, and the switch from a model left by an earlier version.
 `prediction_ime` drives the real service in a
 separate synthetic editor to check completion, consecutive suggestion acceptance,
 literal typing, whole messages, glide ranking, learned words, cancellation and

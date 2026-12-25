@@ -28,8 +28,9 @@ import java.util.concurrent.TimeUnit
 
 /** The pinned Gemma download in app-private no-backup storage. */
 object QwenModel {
-    private const val GEMMA_FILE = "gemma-3-270m-qat-Q4_0.gguf"
-    private const val GEMMA_URL = "https://huggingface.co/ggml-org/gemma-3-270m-qat-GGUF/resolve/455826a6464d1f352ff560df17f6f9eeec230082/$GEMMA_FILE"
+    // Made by scripts/trim-gemma.py and published in a release of its own.
+    private const val GEMMA_FILE = "gemma-3-270m-qat-Q4_0-en-he.gguf"
+    private const val GEMMA_URL = "https://github.com/moryoav/Yboard/releases/download/gemma-3-270m-en-he/$GEMMA_FILE"
     private const val GEMMA_ACCEPTED = "gemma_terms_2026_04_01"
     const val GEMMA_TERMS_URL = "https://gemma.ai/resources/terms/"
     private const val NO_SPACE = "Not enough free space. Free some storage and try again."
@@ -43,14 +44,18 @@ object QwenModel {
         val sha256: String,
         internal val marker: String,
     ) {
-        GEMMA("Gemma 3 270M Base", GEMMA_FILE, 241_409_024L,
-            "0c4a546e737759fd7c60f4c34704f12cc3273222ba44a5bc3d6ba9d6053a9f9f", "verified-gemma270m"),
+        GEMMA("Gemma 3 270M for English and Hebrew", GEMMA_FILE, 122_794_432L,
+            "335076a0a6e6e590f73f12f1db287078b4fec21fbfcf13dcda96b86cb017f813", "verified-gemma270m-en-he"),
 
         // Retired. These can no longer be downloaded, but a phone may still have one from an earlier version.
+        GEMMA_FULL("Gemma 3 270M Base", "gemma-3-270m-qat-Q4_0.gguf", 241_409_024L,
+            "0c4a546e737759fd7c60f4c34704f12cc3273222ba44a5bc3d6ba9d6053a9f9f", "verified-gemma270m"),
         QWEN3("Qwen3-0.6B-Base", "Qwen3-0.6B-Base-Q4_K_M.gguf", 396_704_544L,
             "ea719cfda3898e7eaf3fcebef8250857b9c7e3152b54632cf0293fdc6069cd58", "verified"),
         QWEN35("Qwen3.5-0.8B-Base", "Qwen3.5-0.8B-Base-Q4_K_M.gguf", 547_308_064L,
-            "250053ed8e33a8ddc4e4516cbfe06b51f2cc6c77da298c1c9a1e72c6df012123", "verified-qwen35"),
+            "250053ed8e33a8ddc4e4516cbfe06b51f2cc6c77da298c1c9a1e72c6df012123", "verified-qwen35");
+
+        val megabytes get() = "${(size + 500_000) / 1_000_000}\u00a0MB" // never split over two lines
     }
 
     data class State(
@@ -66,7 +71,14 @@ object QwenModel {
 
     /** Gemma's download, and the [retired] model that keeps predictions working until Gemma is ready. */
     data class Catalog(val gemma: State = State(), val retired: Variant? = null) {
+        /** Of the models that an earlier version [left] on the phone, Gemma stays in use, or else the one you had [chosen]. */
+        constructor(left: List<Variant>, chosen: String?) :
+            this(retired = left.find { it == Variant.GEMMA_FULL } ?: left.find { it.name == chosen } ?: left.firstOrNull())
+
         val selected: Variant get() = retired ?: Variant.GEMMA
+
+        /** What the setup shows. For it, the Gemma of an earlier version will do. */
+        val setup: State get() = if (retired == Variant.GEMMA_FULL) State(ready = true) else gemma
         operator fun get(model: Variant): State = if (model == Variant.GEMMA) gemma else State(ready = model == retired)
         fun withGemma(next: State) = Catalog(next, retired.takeUnless { next.ready })
     }
@@ -95,11 +107,9 @@ object QwenModel {
         // The folder keeps its original name so existing Gemma downloads are found.
         directory = File(context.applicationContext.noBackupFilesDir, "qwen").apply { mkdirs() }
         prefs = context.applicationContext.getSharedPreferences("yboard_local_model", Context.MODE_PRIVATE)
+        val left = Variant.entries.filter { it != Variant.GEMMA && readState(it).ready }
         // Earlier versions saved the chosen model under this key.
-        val chosen = prefs?.getString("selected", null)
-        val old = Variant.entries.filter { it != Variant.GEMMA && readState(it).ready }
-        mutable.value = Catalog(retired = old.find { it.name == chosen } ?: old.firstOrNull())
-            .withGemma(readState(Variant.GEMMA))
+        mutable.value = Catalog(left, prefs?.getString("selected", null)).withGemma(readState(Variant.GEMMA))
         worker.execute(::deleteRetired)
     }
 

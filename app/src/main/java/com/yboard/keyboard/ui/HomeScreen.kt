@@ -100,8 +100,14 @@ fun HomeScreen(
             SettingsSearchResults(query, onPick = onSearchPick)
         } else {
 
+        val oldModel = catalog.retired
         if (!setup.done(SetupStep.SWITCH) || !catalog[catalog.selected].ready) {
             FinishSetupCard(setup, catalog.gemma) { onOpen(Screen.SETUP) }
+            Spacer(Modifier.height(16.dp))
+        } else if (oldModel != null) {
+            SmallerGemmaCard(oldModel, catalog.gemma) {
+                if (QwenModel.requiresTerms()) onOpen(Screen.AI_MODELS) else QwenModel.download(context)
+            }
             Spacer(Modifier.height(16.dp))
         } else if (others.isNotEmpty() && !(android.os.Build.VERSION.SDK_INT >= 36 && settings.hideSystemBar)) {
             OnlyYboardCard(others) {
@@ -157,24 +163,38 @@ fun HomeScreen(
 
 /** Shown until Yboard is the keyboard and has a model to swipe with. */
 @Composable
-internal fun FinishSetupCard(setup: SetupState, gemma: QwenModel.State, onOpen: () -> Unit) {
+internal fun FinishSetupCard(setup: SetupState, gemma: QwenModel.State, onOpen: () -> Unit) = GemmaCard(
+    "Finish setting up",
+    when {
+        !setup.enabled -> "Yboard is still off. Turn it on to type with it."
+        !setup.selected -> "Another keyboard is in use. Switch to Yboard to type with it."
+        gemma.downloading -> "Gemma is downloading. Swiping and next-word suggestions work as soon as it's here."
+        else -> "Gemma is missing. Swiping and next-word suggestions need it."
+    },
+    gemma, "Continue", onOpen,
+)
+
+/** Shown while the model of an earlier version is still in use. */
+@Composable
+internal fun SmallerGemmaCard(old: QwenModel.Variant, gemma: QwenModel.State, onDownload: () -> Unit) = GemmaCard(
+    "Smaller, faster Gemma",
+    gemma.error ?: "The model for suggestions and swiping now takes ${QwenModel.Variant.GEMMA.megabytes} instead of " +
+        "${old.megabytes}. The old one keeps working until the new one is here.",
+    gemma, if (gemma.bytes > 0) "Resume download" else "Download", onDownload,
+)
+
+/** Something to do, with a button for it. While Gemma is downloading, its progress takes the place of the button. */
+@Composable
+private fun GemmaCard(title: String, text: String, gemma: QwenModel.State, button: String, onClick: () -> Unit) {
     val content = MaterialTheme.colorScheme.onPrimaryContainer
     Surface(shape = RoundedCornerShape(26.dp), color = MaterialTheme.colorScheme.primaryContainer) {
         Column(Modifier.fillMaxWidth().padding(20.dp)) {
-            Text("Finish setting up", style = MaterialTheme.typography.titleLarge, color = content)
+            Text(title, style = MaterialTheme.typography.titleLarge, color = content)
             Spacer(Modifier.height(4.dp))
-            Text(
-                when {
-                    !setup.enabled -> "Yboard is still off. Turn it on to type with it."
-                    !setup.selected -> "Another keyboard is in use. Switch to Yboard to type with it."
-                    gemma.downloading -> "Gemma is downloading. Swiping and next-word suggestions work as soon as it's here."
-                    else -> "Gemma is missing. Swiping and next-word suggestions need it."
-                },
-                style = MaterialTheme.typography.bodyMedium, color = content.copy(alpha = 0.8f),
-            )
+            Text(text, style = MaterialTheme.typography.bodyMedium, color = content.copy(alpha = 0.8f))
             Spacer(Modifier.height(14.dp))
             if (gemma.downloading) LinearProgressIndicator(progress = { gemma.percent / 100f }, modifier = Modifier.fillMaxWidth())
-            else Button(onClick = onOpen) { Text("Continue") }
+            else Button(onClick = onClick) { Text(button) }
         }
     }
 }

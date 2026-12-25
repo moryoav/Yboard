@@ -1,1 +1,5 @@
 Gemma is provided under and subject to the Gemma Terms of Use found at gemma.ai/resources/terms
+
+The file gemma-3-270m-qat-Q4_0-en-he.gguf was modified. Yboard (https://github.com/moryoav/Yboard) cut the word table of
+Gemma 3 270M from 262,144 to 93,951 pieces for English and Hebrew. No weights were trained or changed.
+Its use is subject to the use restrictions in section 3.2 of the terms.

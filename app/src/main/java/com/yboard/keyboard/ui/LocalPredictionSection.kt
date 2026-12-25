@@ -23,7 +23,6 @@ fun LocalPredictionSection() {
     var showTerms by rememberSaveable { mutableStateOf(false) }
     var confirmRemoval by rememberSaveable { mutableStateOf(false) }
     val variant = QwenModel.Variant.GEMMA
-    val sizeMb = (variant.size + 500_000) / 1_000_000
     val model = catalog.gemma
     val engineStatus = engine.takeIf { model.ready && it.model == variant }
     val percent = model.percent
@@ -41,7 +40,7 @@ fun LocalPredictionSection() {
                         engineStatus?.loading == true -> "Loading…"
                         model.ready -> "In use"
                         model.bytes > 0 && model.error == null -> "Paused · $percent%"
-                        else -> "$sizeMb MB download"
+                        else -> "${variant.megabytes} download"
                     },
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -63,7 +62,7 @@ fun LocalPredictionSection() {
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 catalog.retired?.let {
-                    Text("${it.label} stays in use until Gemma is downloaded. Yboard then removes it.", style = MaterialTheme.typography.bodyMedium)
+                    Text("${it.label} (${it.megabytes}) stays in use until the new model is downloaded. Yboard then removes it.", style = MaterialTheme.typography.bodyMedium)
                 }
                 if (model.downloading) {
                     LinearProgressIndicator(progress = { percent / 100f }, modifier = Modifier.fillMaxWidth())
@@ -87,7 +86,7 @@ fun LocalPredictionSection() {
         AlertDialog(
             onDismissRequest = { confirmRemoval = false },
             title = { Text("Remove ${variant.label}?") },
-            text = { Text("This frees about $sizeMb MB. Download it again to resume completions, next-word predictions, and glide typing.") },
+            text = { Text("This frees about ${variant.megabytes}. Download it again to resume completions, next-word predictions, and glide typing.") },
             confirmButton = {
                 TextButton(
                     onClick = {

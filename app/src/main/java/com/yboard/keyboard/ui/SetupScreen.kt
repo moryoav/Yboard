@@ -120,7 +120,8 @@ fun SetupScreen(onOpen: (Screen) -> Unit, onClose: () -> Unit) {
     val catalog by QwenModel.state.collectAsState()
     var phone by remember { mutableStateOf(Setup.read(context)) }
     var connection by remember { mutableStateOf(Setup.connectionNote(context)) }
-    val state = phone.copy(gemma = catalog.gemma.ready)
+    val gemma = catalog.setup
+    val state = phone.copy(gemma = gemma.ready)
     var page by rememberSaveable { mutableIntStateOf(OVERVIEW) }
     val step = SetupStep.entries.getOrNull(page - 1)
     val done = step != null && state.done(step)
@@ -231,18 +232,18 @@ fun SetupScreen(onOpen: (Screen) -> Unit, onClose: () -> Unit) {
                 when (val shownStep = SetupStep.entries.getOrNull(shown - 1)) {
                     null -> if (shown == OVERVIEW) {
                         // Android's list offers only keyboards that are turned on.
-                        SetupOverview(state, catalog.gemma, onStep = {
+                        SetupOverview(state, gemma, onStep = {
                             show((if (it == SetupStep.SWITCH && !state.enabled) SetupStep.KEYBOARD else it).page)
                         }, onClose)
                     } else {
                         val needsKey = remember(state.microphone) { state.microphone && ApiKeyStore.get(context) == null }
                         SetupTryIt(
-                            catalog.gemma, needsKey, onGemma = { show(SetupStep.GEMMA.page) },
+                            gemma, needsKey, onGemma = { show(SetupStep.GEMMA.page) },
                             onKey = { onOpen(Screen.VOICE) }, onFinish = onClose,
                         )
                     }
                     else -> SetupStepPage(
-                        shownStep, state, catalog.gemma,
+                        shownStep, state, gemma,
                         missed = missed == shownStep,
                         silent = if (shownStep == SetupStep.MICROPHONE) microphone.silent else notifications.silent,
                         connection = connection,
@@ -439,8 +440,8 @@ private fun ColumnScope.StepNotes(step: SetupStep, gemma: QwenModel.State, misse
                 if (gemma.downloading) Words("You can go on. The download continues, even when you leave Yboard.")
                 else if (gemma.error == null && connection != null) Note(R.drawable.ic_info, connection)
             } else {
-                val size = "${(QwenModel.Variant.GEMMA.size + 500_000) / 1_000_000} MB"
-                Note(R.drawable.ic_download, listOfNotNull("$size, downloaded once.", connection).joinToString(" "))
+                val size = "${QwenModel.Variant.GEMMA.megabytes}, downloaded once."
+                Note(R.drawable.ic_download, listOfNotNull(size, connection).joinToString(" "))
                 Note(R.drawable.ic_info, "Until Gemma is here, swiping and next-word suggestions don't work.")
                 Note(R.drawable.ic_book, gemmaTerms())
             }
@@ -478,7 +479,7 @@ private fun GemmaProgress(gemma: QwenModel.State) {
                 Modifier.weight(1f), style = MaterialTheme.typography.titleMedium,
             )
             Text(
-                "${gemma.bytes / 1_000_000} of ${QwenModel.Variant.GEMMA.size / 1_000_000} MB",
+                "${gemma.bytes / 1_000_000} of ${QwenModel.Variant.GEMMA.megabytes}",
                 style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }

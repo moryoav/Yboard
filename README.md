@@ -23,7 +23,7 @@ A clean, customizable Android keyboard for English and Hebrew, styled after Gboa
 - Long-press: accents (é ñ…), numbers, punctuation; comma → emoji
 - Space-bar slide moves the cursor, vibration & sound with strength/volume
 - Quiet hours: under Sound & vibration, set a daily start and end time and pause key sounds, vibration, or both. Overnight schedules are supported; matching times mean all day. Usual settings resume afterward.
-- Typing predictions and swipe ranking use Gemma 3 270M on the phone. The setup downloads it, or **AI models → Local predictions** at any time. Voice typing, name spellings and emoji sprinkle use your OpenAI key.
+- Typing predictions and swipe ranking use Gemma 3 270M on the phone, cut to English and Hebrew (123 MB). The setup downloads it, or **AI models → Local predictions** at any time. Voice typing, name spellings and emoji sprinkle use your OpenAI key.
 - Font: Google Sans (what Gboard uses), bundled under the SIL Open Font License, trimmed to
   Latin + Hebrew (`res/font/`, license in `assets/licenses/`)
 - Registers as ONE keyboard (no Android subtypes); 🌐 only flips English/Hebrew and never
@@ -88,6 +88,8 @@ For updates on the owner's phone, set `yboard.signingStore` in the ignored `loca
 The script runs the logic tests, builds the release APK, checks the original signing certificate, confirms local and remote source agree, and publishes a tag, APK and `update.json` to GitHub Releases. Names containing a suffix such as `-rc.1` become prereleases and are not offered by the app. `-SkipBuild` can publish an already tested APK after verifying its version and signature.
 
 Every distributed APK belongs in a GitHub Release. APKs, local agent instructions, local settings, credentials and signing files are excluded from source history. The GitHub test workflow runs without signing keys or API keys. Publishing from another trusted machine requires the original signing key; the repository does not store or transfer it.
+
+The model file has a release of its own, `gemma-3-270m-en-he`, which must not be marked as the latest one. Keep it: every new phone downloads Gemma from there. `scripts/trim-gemma.py` makes the file. A changed file needs a new release, because the app checks size and SHA-256.
 
 The public download link uses the Cloudflare Worker in `cloudflare/` to redirect to the APK named in the latest stable release's `update.json`. Releases update the link automatically. Deploy Worker changes with `npx wrangler deploy --config cloudflare/wrangler.toml` from the repository root.
 

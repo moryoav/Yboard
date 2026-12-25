@@ -283,7 +283,7 @@ fun AboutScreen(onBack: () -> Unit, updateCheckRequested: Boolean, onUpdateCheck
                     "Dictionaries: Android Open Source Project keyboard word lists, Apache License 2.0. " +
                     "Includes Dictionaries © Lexiteria LLC. Used by permission.\n" +
                     "Emoji search words: Unicode CLDR, Unicode License v3.\n" +
-                    "Gemma 3 270M Base uses Q4_0 weights under the Gemma Terms of Use.\n" +
+                    "Predictions: Google's Gemma 3 270M, cut to English and Hebrew by Yboard, under the Gemma Terms of Use.\n" +
                     "Inference runtime: llama.cpp, MIT License.",
                 style = MaterialTheme.typography.bodyMedium,
                 modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp),

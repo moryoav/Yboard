@@ -73,7 +73,7 @@ object Setup {
 
     /** The state of every step. */
     fun read(context: Context) = keyboard(context).copy(
-        gemma = QwenModel.state.value.gemma.ready,
+        gemma = QwenModel.state.value.setup.ready,
         microphone = check {
             context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
         },
