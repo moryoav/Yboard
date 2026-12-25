@@ -17,15 +17,6 @@ class ContextPredictionTest {
         assertEquals("", PredictionContext.prefix("See you tomorrow "))
     }
 
-    @Test fun baseAndAbsoluteAnchorStayStableAsPrefixGrows() {
-        val base = "x".repeat(300) + " See you "
-        val a = PredictionContext.position(base, base.length)
-        val b = PredictionContext.position(base + "tom", base.length + 3)
-        assertTrue(a.sameWord(b))
-        assertEquals("tom", b.prefix)
-        assertFalse(a.sameWord(b.copy(anchor = b.anchor + 1)))
-    }
-
     @Test fun dictionaryCacheInvalidatesWhenPersonalVocabularyChanges() {
         val user = UserWords.inMemory("en")
         val dictionary = Dictionary.fromLines("en", sequenceOf("hello\t100", "help\t90"))

@@ -2,7 +2,7 @@ package com.yboard.keyboard.text
 
 /** The end of the current sentence, for learning and for finding the word being typed. */
 object PredictionContext {
-    const val MAX_BEFORE = 300
+    private const val MAX_BEFORE = 300
     private val tokens = Regex("[\\p{L}\\p{M}]+(?:['’׳״][\\p{L}\\p{M}]+)*")
     private val boundary = Regex("[.!?。！？\\n\\r:;]")
 
@@ -18,15 +18,4 @@ object PredictionContext {
         while (index > 0 && isWordChar(before[index - 1])) index--
         return before.substring(index).trimStart('\'', '’', '׳', '״')
     }
-
-    /** Split before truncation so the base stays stable as the next word is typed. */
-    fun position(before: String, cursor: Int): PredictionPosition {
-        val prefix = prefix(before)
-        return PredictionPosition(before.dropLast(prefix.length).takeLast(MAX_BEFORE), cursor - prefix.length, prefix)
-    }
-}
-
-/** The absolute anchor prevents matching a repeated phrase at a different cursor position. */
-data class PredictionPosition(val before: String, val anchor: Int, val prefix: String = "") {
-    fun sameWord(other: PredictionPosition) = anchor == other.anchor && before == other.before
 }

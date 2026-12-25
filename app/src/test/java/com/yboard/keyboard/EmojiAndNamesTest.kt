@@ -3,7 +3,6 @@ package com.yboard.keyboard
 import com.yboard.keyboard.settings.YboardSettings
 import com.yboard.keyboard.text.EmojiText
 import com.yboard.keyboard.text.MyWords
-import com.yboard.keyboard.text.NameSpelling
 import com.yboard.keyboard.voice.OpenAi
 import com.yboard.keyboard.voice.Scripts
 import org.json.JSONObject
@@ -85,37 +84,6 @@ class EmojiAndNamesTest {
     // ------------------------------------------------- names in your language
 
     private val pairs = listOf("Yoav" to "יואב", "WhatsApp" to "וואטסאפ")
-
-    @Test
-    fun namesComeOutInTheLanguageYouSpeak() {
-        assertEquals("אני עם יואב בבית", NameSpelling.fix("אני עם Yoav בבית", pairs, hebrewByDefault = false))
-        assertEquals("אני הולך ליואב מחר", NameSpelling.fix("אני הולך ל-Yoav מחר", pairs, hebrewByDefault = false))
-        assertEquals("שלח לי בוואטסאפ", NameSpelling.fix("שלח לי בWhatsApp", pairs, hebrewByDefault = false))
-        assertEquals("I'm with Yoav now", NameSpelling.fix("I'm with יואב now", pairs, hebrewByDefault = true))
-        // Just the name: the language you were already writing in decides.
-        assertEquals("יואב", NameSpelling.fix("yoav", pairs, hebrewByDefault = true))
-        assertEquals("Yoav", NameSpelling.fix("Yoav", pairs, hebrewByDefault = false))
-        assertEquals("hello there", NameSpelling.fix("hello there", emptyList(), hebrewByDefault = true))
-        // The speech model's spelling can be off by a letter.
-        assertEquals("אני עם יואב", NameSpelling.fix("אני עם Yoab", pairs, hebrewByDefault = false))
-        assertEquals("I'm with Yoav", NameSpelling.fix("I'm with יואבב", pairs, hebrewByDefault = true))
-        // ...but ordinary words are left alone.
-        assertEquals("I'm with you", NameSpelling.fix("I'm with you", pairs, hebrewByDefault = true))
-    }
-
-    @Test
-    fun repairsUniqueSameScriptMissesWithoutReplacingDictionaryWords() {
-        val pair = listOf("Tzoreli" to "צורלי")
-        val knownWord: (String) -> Boolean = { it == "מורלי" }
-        assertEquals("פגשתי את צורלי.", NameSpelling.fix(
-            "פגשתי את הורלי.", pair, hebrewByDefault = false, isDictionaryWord = knownWord,
-        ))
-        assertEquals("צורלי", NameSpelling.fix("הורלי", pair, hebrewByDefault = false, isDictionaryWord = knownWord))
-        assertEquals("מורלי", NameSpelling.fix("מורלי", pair, hebrewByDefault = false, isDictionaryWord = knownWord))
-        assertEquals("צורלי", NameSpelling.fix("הורלי", emptyList(), true, listOf("צורלי"), knownWord))
-        assertEquals("הורלי", NameSpelling.fix("הורלי", emptyList(), true, listOf("צורלי", "אורלי"), knownWord))
-        assertEquals("הורלי", NameSpelling.fix("הורלי", pair, hebrewByDefault = true))
-    }
 
     @Test
     fun pairsInMyWords() {

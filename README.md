@@ -10,7 +10,7 @@ A clean, customizable Android keyboard for English and Hebrew, styled after Gboa
 - English (QWERTY) and Hebrew layouts, symbols, number pad; 🌐 switches language
 - Looks like Gboard: the default dark theme uses Gboard's measured colors (#1E1E1E / #393939 / #444444),
   key sizes, letter size and icon sizes; Hebrew uses Gboard's layout (' - ק ר א ט ו ן ם פ, backspace
-  at the end of the third row). `screenshots/compare_gboard_*.png` show them side by side.
+  at the end of the third row).
 - 15 themes + your own saved themes
 - Customize: background/key transparency, color / gradient / photo background (dim + blur), key style (filled/outline/flat), roundness, gaps, borders, shadows, all colors, font, letter size
 - Reset (top right of Customize): back to the default look, optionally size & layout too;
