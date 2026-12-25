@@ -215,7 +215,6 @@ internal class PredictionImeChecks(private val instrumentation: Instrumentation)
         Prefs.init(context)
         QwenModel.init(context)
         val saved = Prefs.current
-        val savedModel = QwenModel.selected
         val sentenceInput = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
         try {
             onMain {
@@ -244,17 +243,16 @@ internal class PredictionImeChecks(private val instrumentation: Instrumentation)
                 toolbar.setSuggestions(listOf("go", "yes", "do", "one", "two", "be"), 1, fitToWidth = true)
                 layout(412)
                 check(suggestionCenters(toolbar).size > 3)
-                check(QwenModel.state.value[QwenModel.Variant.QWEN3].ready)
-                QwenModel.select(QwenModel.Variant.QWEN3)
+                check(QwenModel.selectedState.ready)
                 Prefs.update { it.copy(language = "en", suggestions = true, nextWords = true, toolbar = true,
                     toolbarShortcuts = ToolbarShortcuts(), learnWords = false, autoCaps = true) }
             }
 
-            launch("If you're free", sentenceInput)
+            launch("On the other hand", sentenceInput)
             onMain { ime.onKey(KeyDef(KeyType.SPACE, " ")) }
             await("comma after typing a space") { "," in slots() }
             onMain { tapToolbar(suggestionCenters(root().toolbar).getValue(slots().indexOf(","))) }
-            await("comma attached to the finished word") { text() == "If you're free, " }
+            await("comma attached to the finished word") { text() == "On the other hand, " }
 
             launch("Thanks for your hel", sentenceInput)
             await("help completion") { "help" in slots() }
@@ -265,20 +263,17 @@ internal class PredictionImeChecks(private val instrumentation: Instrumentation)
             onMain { ime.onKey(KeyDef(KeyType.CHAR, "t")) }
             await("sentence capitalization") { text() == "Thanks for your help. T" }
 
-            launch("If you're free ", sentenceInput)
+            launch("On the other hand ", sentenceInput)
             await("comma before moving the cursor") { "," in slots() }
             onMain {
                 val index = slots().indexOf(",")
                 ime.currentInputConnection.setSelection(3, 3)
                 ime.onSuggestion(index)
-                check(draft() == "If you're free ") { "A stale punctuation tap changed the draft" }
+                check(draft() == "On the other hand ") { "A stale punctuation tap changed the draft" }
             }
             return "Width-based fit, full tap targets, adaptive word count, comma, period, capitalization, and stale cursor guard passed"
         } finally {
-            onMain {
-                Prefs.update { saved }
-                QwenModel.select(savedModel)
-            }
+            onMain { Prefs.update { saved } }
         }
     }
 
@@ -449,7 +444,7 @@ internal class PredictionImeChecks(private val instrumentation: Instrumentation)
             report.put("passwordKeyboard", if (ownPassword) "Yboard guarded" else "OnePlus protected keyboard")
             checkWordReplacement()
             checkReportedPredictions()
-            if (QwenModel.selected == QwenModel.Variant.QWEN3 && checkPersonalCompletions()) {
+            if (checkPersonalCompletions()) {
                 report.put("personalCompletion", "Two taps reordered a close match, saved the count, and respected Learn my words")
             }
             launch("Finished ")
@@ -565,7 +560,7 @@ internal class PredictionImeChecks(private val instrumentation: Instrumentation)
     private fun checkPersonalCompletions(): Boolean {
         val context = instrumentation.targetContext
         val user = UserWords.get(context, "en")
-        val words = listOf("box", "books")
+        val words = listOf("bag", "baby")
         val prefs = Prefs.current
         if (prefs.myWords.any { it.lowercase() in words }) return false
         val original = mutableMapOf<String, Pair<String?, Int>>()
@@ -576,20 +571,20 @@ internal class PredictionImeChecks(private val instrumentation: Instrumentation)
             }
             Prefs.update { it.copy(learnWords = true) }
         }
-        val prefix = "I will bring the bo"
-        val initial = listOf("books", "book", "box")
+        val prefix = "I will bring the ba"
+        val initial = listOf("bag", "baby", "baby's")
         try {
-            repeat(2) {
+            repeat(2) { use ->
                 launch(prefix)
-                await("original autocomplete order") { slots() == initial }
-                onMain { ime.onSuggestion(slots().indexOf("box")) }
-                await("accepted familiar completion") { text() == "I will bring the box " }
+                await("familiar completion offered") { if (use == 0) slots() == initial else "bag" in slots() }
+                onMain { ime.onSuggestion(slots().indexOf("bag")) }
+                await("accepted familiar completion") { text() == "I will bring the bag " }
             }
             launch(prefix)
-            await("learned completion moved before a close match") { slots() == listOf("box", "book", "books") }
+            await("learned completion moved before a close match") { slots() == listOf("baby", "bag", "baby's") }
             val persisted = context.getSharedPreferences("yboard_words", Context.MODE_PRIVATE)
             await("learned count persisted") {
-                JSONObject(persisted.getString("en", "{}").orEmpty()).optJSONArray("box")?.optInt(1) == 4
+                JSONObject(persisted.getString("en", "{}").orEmpty()).optJSONArray("bag")?.optInt(1) == 4
             }
             onMain { Prefs.update { it.copy(learnWords = false) } }
             await("disabling learning restores the original order") { slots() == initial }
@@ -637,6 +632,7 @@ internal class PredictionImeChecks(private val instrumentation: Instrumentation)
             await("committed completion") { text() == "See you tomorrow " }
             await("next-word predictions", timeoutMs = 45_000) { slots().any { it.isNotEmpty() } }
             launch("I will be ")
+            await("glide keyboard ready") { keyboard().gestureTyping }
             onMain { touchGlide("there") }
             await("recorded glide", timeoutMs = 45_000) { text() == "I will be there" && slots().contains("there") }
             onMain { ime.onKey(KeyDef(KeyType.BACKSPACE)); type("early") }
@@ -825,7 +821,8 @@ internal class PredictionImeChecks(private val instrumentation: Instrumentation)
 
         launch(sentence + "edge")
         await("ordinary capitalization for constrained edge completions") {
-            slots().contains("edge") && slots().filter { it.isNotBlank() }.none { word -> word.drop(1).any { it.isUpperCase() } }
+            val offered = slots().filter { it.isNotBlank() }
+            offered.any { it.startsWith("edge") } && offered.none { word -> word.drop(1).any { it.isUpperCase() } }
         }
         launch(sentence + "edge ")
         await("next words after a literal space") {

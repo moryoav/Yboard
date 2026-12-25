@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.27.0
+
+- Removed the Qwen3 and Qwen3.5 local models. Gemma 3 270M is now the only on-device model for predictions and swipe typing.
+- Phones with Gemma downloaded switch to it and free the storage used by Qwen. Phones with only a Qwen model keep using it until Gemma is downloaded under AI models → Local predictions.
+
 ## 1.26.6
 
 - Saved completed dictation recordings on the device before upload. Tap Retry in the microphone slot after a connection failure, processing error, or keyboard close.

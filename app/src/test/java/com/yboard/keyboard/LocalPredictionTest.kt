@@ -1,10 +1,31 @@
 package com.yboard.keyboard
 
+import com.yboard.keyboard.local.QwenModel.Catalog
+import com.yboard.keyboard.local.QwenModel.State
+import com.yboard.keyboard.local.QwenModel.Variant
 import com.yboard.keyboard.text.*
 import org.junit.Assert.*
 import org.junit.Test
 
 class LocalPredictionTest {
+    @Test fun retiredModelStaysInUseOnlyUntilGemmaIsReady() {
+        val empty = Catalog()
+        assertEquals(Variant.GEMMA, empty.selected)
+        assertFalse(empty[empty.selected].ready)
+
+        val downloading = Catalog(retired = Variant.QWEN35).withGemma(State(downloading = true, bytes = 1))
+        assertEquals(Variant.QWEN35, downloading.selected)
+        assertTrue(downloading[Variant.QWEN35].ready)
+        assertFalse(downloading[Variant.QWEN3].ready)
+
+        val replaced = downloading.withGemma(State(ready = true))
+        assertEquals(Variant.GEMMA, replaced.selected)
+        assertTrue(replaced[Variant.GEMMA].ready)
+        assertFalse(replaced[Variant.QWEN35].ready)
+        // Removing Gemma later must not bring the deleted model back.
+        assertEquals(empty, replaced.withGemma(State()))
+    }
+
     @Test fun fullSentenceSurvivesTheOldContextLimit() {
         val sentence = "I remember " + "the very long conversation about our plans ".repeat(30)
         val input = SentenceContext.capture(sentence + "tom", sentence.length + 3)

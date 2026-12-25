@@ -20,17 +20,10 @@ import java.util.concurrent.CopyOnWriteArraySet
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
-/** Pinned model downloads in app-private no-backup storage. */
+/** The pinned Gemma download in app-private no-backup storage. */
 object QwenModel {
-    private const val FILE_NAME = "Qwen3-0.6B-Base-Q4_K_M.gguf"
-    private const val SIZE = 396_704_544L
-    private const val SHA256 = "ea719cfda3898e7eaf3fcebef8250857b9c7e3152b54632cf0293fdc6069cd58"
-    private const val QWEN35_FILE_NAME = "Qwen3.5-0.8B-Base-Q4_K_M.gguf"
-    private const val QWEN35_SIZE = 547_308_064L
-    private const val QWEN35_SHA256 = "250053ed8e33a8ddc4e4516cbfe06b51f2cc6c77da298c1c9a1e72c6df012123"
-    private const val MODEL_RELEASES = "https://github.com/moryoav/Yboard/releases/download"
     private const val GEMMA_FILE = "gemma-3-270m-qat-Q4_0.gguf"
-    private const val GEMMA_ORIGIN = "https://huggingface.co/ggml-org/gemma-3-270m-qat-GGUF/resolve/455826a6464d1f352ff560df17f6f9eeec230082"
+    private const val GEMMA_URL = "https://huggingface.co/ggml-org/gemma-3-270m-qat-GGUF/resolve/455826a6464d1f352ff560df17f6f9eeec230082/$GEMMA_FILE"
     private const val GEMMA_ACCEPTED = "gemma_terms_2026_04_01"
     const val GEMMA_TERMS_URL = "https://gemma.ai/resources/terms/"
 
@@ -39,15 +32,16 @@ object QwenModel {
         val fileName: String,
         val size: Long,
         val sha256: String,
-        internal val url: String,
         internal val marker: String,
     ) {
-        QWEN3("Qwen3-0.6B-Base", FILE_NAME, SIZE, SHA256, "$MODEL_RELEASES/v1.9.0/$FILE_NAME", "verified"),
-        QWEN35("Qwen3.5-0.8B-Base", QWEN35_FILE_NAME, QWEN35_SIZE, QWEN35_SHA256,
-            "$MODEL_RELEASES/v1.10.0/$QWEN35_FILE_NAME", "verified-qwen35"),
         GEMMA("Gemma 3 270M Base", GEMMA_FILE, 241_409_024L,
-            "0c4a546e737759fd7c60f4c34704f12cc3273222ba44a5bc3d6ba9d6053a9f9f",
-            "$GEMMA_ORIGIN/$GEMMA_FILE", "verified-gemma270m"),
+            "0c4a546e737759fd7c60f4c34704f12cc3273222ba44a5bc3d6ba9d6053a9f9f", "verified-gemma270m"),
+
+        // Retired. These can no longer be downloaded, but a phone may still have one from an earlier version.
+        QWEN3("Qwen3-0.6B-Base", "Qwen3-0.6B-Base-Q4_K_M.gguf", 396_704_544L,
+            "ea719cfda3898e7eaf3fcebef8250857b9c7e3152b54632cf0293fdc6069cd58", "verified"),
+        QWEN35("Qwen3.5-0.8B-Base", "Qwen3.5-0.8B-Base-Q4_K_M.gguf", 547_308_064L,
+            "250053ed8e33a8ddc4e4516cbfe06b51f2cc6c77da298c1c9a1e72c6df012123", "verified-qwen35"),
     }
 
     data class State(
@@ -57,43 +51,46 @@ object QwenModel {
         val bytes: Long = 0,
         val error: String? = null,
     )
-    data class Catalog(val selected: Variant = Variant.QWEN3, val models: Map<Variant, State> = emptyMap()) {
-        operator fun get(model: Variant): State = models[model] ?: State()
+
+    /** Gemma's download, and the [retired] model that keeps predictions working until Gemma is ready. */
+    data class Catalog(val gemma: State = State(), val retired: Variant? = null) {
+        val selected: Variant get() = retired ?: Variant.GEMMA
+        operator fun get(model: Variant): State = if (model == Variant.GEMMA) gemma else State(ready = model == retired)
+        fun withGemma(next: State) = Catalog(next, retired.takeUnless { next.ready })
     }
     private val mutable = MutableStateFlow(Catalog())
     val state = mutable.asStateFlow()
     val selected get() = state.value.selected
     val selectedState get() = state.value.let { it[it.selected] }
-    // A download can run while another model's local files are being removed.
-    private val worker = Executors.newFixedThreadPool(2)
+    private val worker = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
     private val listeners = CopyOnWriteArraySet<() -> Unit>()
     private val http = OkHttpClient.Builder().connectTimeout(20, TimeUnit.SECONDS).readTimeout(45, TimeUnit.SECONDS).build()
-    private class Transfer(val model: Variant) {
+    private class Transfer {
         @Volatile var call: Call? = null
         @Volatile var stopped = false
     }
     private var transfer: Transfer? = null
-    private var selection: SharedPreferences? = null
+    private var prefs: SharedPreferences? = null
     private var directory: File? = null
 
     @Synchronized fun init(context: Context) {
         if (directory != null) return
+        // The folder keeps its original name so existing Gemma downloads are found.
         directory = File(context.applicationContext.noBackupFilesDir, "qwen").apply { mkdirs() }
-        val prefs = context.applicationContext.getSharedPreferences("yboard_local_model", Context.MODE_PRIVATE)
-        selection = prefs
-        val savedName = prefs.getString("selected", null)
-        val saved = Variant.entries.firstOrNull { it.name == savedName && !requiresTerms(it) }
-        val catalog = Catalog(selected = saved ?: Variant.QWEN3, models = Variant.entries.associateWith(::readState))
-        // The process can stop after unlinking a selected download and before persisting its replacement.
-        val fallback = if (saved != null && !catalog[saved].ready) fallbackFor(saved, catalog) else null
-        mutable.value = if (fallback != null) catalog.copy(selected = fallback) else catalog
-        if (fallback != null) persistSelection(fallback)
+        prefs = context.applicationContext.getSharedPreferences("yboard_local_model", Context.MODE_PRIVATE)
+        // Earlier versions saved the chosen model under this key.
+        val chosen = prefs?.getString("selected", null)
+        val old = Variant.entries.filter { it != Variant.GEMMA && readState(it).ready }
+        mutable.value = Catalog(retired = old.find { it.name == chosen } ?: old.firstOrNull())
+            .withGemma(readState(Variant.GEMMA))
+        worker.execute(::deleteRetired)
     }
 
     fun file(model: Variant): File = File(checkNotNull(directory) { "Model store is not initialized" }, model.fileName)
     private fun part(model: Variant) = File(directory, "${model.fileName}.part")
     private fun marker(model: Variant) = File(directory, model.marker)
+    private fun files(model: Variant) = listOf(part(model), file(model), marker(model))
 
     private fun readState(model: Variant): State {
         val ready = file(model).length() == model.size && runCatching {
@@ -102,36 +99,30 @@ object QwenModel {
         return State(ready = ready, bytes = part(model).length().coerceAtMost(model.size))
     }
 
-    fun fallbackFor(model: Variant, catalog: Catalog = state.value): Variant? =
-        Variant.entries.firstOrNull { it != model && catalog[it].ready && !requiresTerms(it) }
+    /** Frees the storage of every retired model that is not in use. */
+    private fun deleteRetired() {
+        Variant.entries.filter { it != Variant.GEMMA && it != selected }.flatMap(::files).forEach { it.delete() }
+    }
 
     fun addListener(listener: () -> Unit) { listeners.add(listener) }
     fun removeListener(listener: () -> Unit) { listeners.remove(listener) }
-    fun requiresTerms(model: Variant): Boolean =
-        model == Variant.GEMMA && selection?.getBoolean(GEMMA_ACCEPTED, false) != true
+    fun requiresTerms(): Boolean = prefs?.getBoolean(GEMMA_ACCEPTED, false) != true
 
     @MainThread fun acceptGemmaTerms() {
-        checkNotNull(selection).edit().putBoolean(GEMMA_ACCEPTED, true).apply()
+        checkNotNull(prefs).edit().putBoolean(GEMMA_ACCEPTED, true).apply()
     }
 
-    private fun publish(model: Variant, next: State) {
-        val previous = mutable.value[model]
-        mutable.update { it.copy(models = it.models + (model to next)) }
-        if (model == selected && (previous.ready != next.ready || previous.downloading != next.downloading ||
-                previous.removing != next.removing)) {
-            main.post { if (model == selected) listeners.forEach { it() } }
+    private fun publish(next: State) {
+        val previous = state.value
+        mutable.update { it.withGemma(next) }
+        if (previous.selected != selected) {
+            // Gemma took over from a retired model.
+            worker.execute(::deleteRetired)
+            main.post { reloadSelected() }
+        } else if (selected == Variant.GEMMA && (previous.gemma.ready != next.ready ||
+                previous.gemma.downloading != next.downloading || previous.gemma.removing != next.removing)) {
+            main.post { listeners.forEach { it() } }
         }
-    }
-
-    private fun persistSelection(model: Variant) {
-        checkNotNull(selection).edit().putString("selected", model.name).apply()
-    }
-
-    @MainThread fun select(model: Variant) {
-        if (model == selected || !state.value[model].ready || requiresTerms(model)) return
-        mutable.update { it.copy(selected = model) }
-        persistSelection(model)
-        reloadSelected()
     }
 
     @MainThread internal fun reloadSelected() {
@@ -139,57 +130,46 @@ object QwenModel {
         listeners.forEach { it() }
     }
 
-    @MainThread @Synchronized fun remove(model: Variant) {
-        if (!state.value[model].ready) return
-        publish(model, State(removing = true))
-        if (model == selected) {
-            persistSelection(model)
-            LocalQwen.release()
-        }
+    @MainThread @Synchronized fun remove() {
+        if (!state.value.gemma.ready) return
+        publish(State(removing = true))
+        LocalQwen.release()
         worker.execute {
-            val removal = runCatching {
-                Files.deleteIfExists(part(model).toPath())
-                Files.deleteIfExists(file(model).toPath())
-                Files.deleteIfExists(marker(model).toPath())
-            }
-            val next = readState(model).copy(error = if (removal.isFailure) "Could not remove the model. Try again." else null)
-            main.post {
-                publish(model, next)
-                if (model == selected && !next.ready) fallbackFor(model)?.let(::select)
-            }
+            val removal = runCatching { files(Variant.GEMMA).forEach { Files.deleteIfExists(it.toPath()) } }
+            publish(readState(Variant.GEMMA).copy(error = if (removal.isFailure) "Could not remove the model. Try again." else null))
         }
     }
 
-    @Synchronized fun download(context: Context, model: Variant) {
+    @Synchronized fun download(context: Context) {
         init(context)
-        val current = state.value[model]
-        if (transfer != null || current.ready || current.removing || requiresTerms(model)) return
-        val job = Transfer(model)
+        val current = state.value.gemma
+        if (transfer != null || current.ready || current.removing || requiresTerms()) return
+        val job = Transfer()
         transfer = job
-        publish(model, state.value[model].copy(downloading = true, error = null))
+        publish(current.copy(downloading = true, error = null))
         worker.execute {
-            val part = part(model)
+            val part = part(Variant.GEMMA)
             val next = try {
                 receive(job, part)
                 State(ready = true)
             } catch (error: Exception) {
-                State(bytes = part.length().coerceAtMost(model.size),
+                State(bytes = part.length().coerceAtMost(Variant.GEMMA.size),
                     error = if (job.stopped) null else error.message ?: "Could not download the model. Try again.")
             }
             synchronized(this) {
                 transfer = null
-                publish(model, next)
+                publish(next)
             }
         }
     }
 
     private fun receive(job: Transfer, part: File) {
-        val model = job.model
+        val model = Variant.GEMMA
         if (part.length() > model.size) check(part.delete())
         // A process can stop after receiving the final byte but before activation.
         if (part.length() == model.size) {
             if (checksum(part) == model.sha256) {
-                activate(part, model)
+                activate(part)
                 return
             }
             check(part.delete())
@@ -199,7 +179,7 @@ object QwenModel {
             "Not enough free space. Free some storage and try again."
         }
         // An origin that ignores Range may send the entire file again.
-        val request = Request.Builder().url(model.url).apply { if (offset > 0) header("Range", "bytes=$offset-") }.build()
+        val request = Request.Builder().url(GEMMA_URL).apply { if (offset > 0) header("Range", "bytes=$offset-") }.build()
         val requestCall = http.newCall(request)
         job.call = requestCall
         if (job.stopped) requestCall.cancel()
@@ -225,7 +205,7 @@ object QwenModel {
                         check(count <= model.size) { "The model download did not match the expected file." }
                         digest.update(buffer, 0, size); output.write(buffer, 0, size)
                         val now = android.os.SystemClock.elapsedRealtime()
-                        if (now - lastUpdate > 200) { publish(model, State(downloading = true, bytes = count)); lastUpdate = now }
+                        if (now - lastUpdate > 200) { publish(State(downloading = true, bytes = count)); lastUpdate = now }
                     }
                 } ?: error("The model download was empty.")
                 output.fd.sync()
@@ -236,18 +216,19 @@ object QwenModel {
                 part.delete()
                 error("The download did not pass verification. Please download it again.")
             }
-            activate(part, model)
+            activate(part)
         }
     }
 
-    @Synchronized fun pause(model: Variant) {
-        val job = transfer?.takeIf { it.model == model } ?: return
+    @Synchronized fun pause() {
+        val job = transfer ?: return
         job.stopped = true
         job.call?.cancel()
     }
-    private fun activate(part: File, model: Variant) {
+    private fun activate(part: File) {
+        val model = Variant.GEMMA
         Files.move(part.toPath(), file(model).toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
-        markVerified(model)
+        marker(model).writeText(verification(model))
     }
     private fun checksum(source: File): String {
         val digest = MessageDigest.getInstance("SHA-256")
@@ -258,16 +239,17 @@ object QwenModel {
         return digest.digest().joinToString("") { "%02x".format(it.toInt() and 255) }
     }
     private fun verification(model: Variant) = "${model.sha256}:${model.size}:${file(model).lastModified()}"
-    private fun markVerified(model: Variant) { marker(model).writeText(verification(model)) }
 
     /** Instrumentation imports the exact release model without exporting phone data. */
-    @Synchronized internal fun importVerified(source: File, model: Variant) {
-        val current = state.value[model]
+    @Synchronized internal fun importVerified(source: File) {
+        val model = Variant.GEMMA
+        val current = state.value.gemma
         check(transfer == null && !current.ready && !current.removing) { "Model already available or transfer pending" }
         check(source.length() == model.size) { "Wrong model size" }
         check(checksum(source) == model.sha256) { "Wrong model checksum" }
-        source.copyTo(part(model), overwrite = true)
-        activate(part(model), model)
-        publish(model, State(ready = true))
+        val part = part(model)
+        source.copyTo(part, overwrite = true)
+        activate(part)
+        publish(State(ready = true))
     }
 }

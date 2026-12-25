@@ -142,15 +142,11 @@ internal object PersonalGemma {
         (failure as? PersonalGemmaAccess.SignInProblem)?.message ?: "Could not sign in to Cloudflare. Try again."
 
     @MainThread fun setEnabled(enabled: Boolean) {
-        val base = QwenModel.Variant.GEMMA
-        if (enabled && (state.value.installed == null || !QwenModel.state.value[base].ready || QwenModel.requiresTerms(base))) return
+        if (enabled && (state.value.installed == null || !QwenModel.state.value.gemma.ready)) return
         if (!enabled && !state.value.enabled) return
         prefs.edit().putBoolean(ENABLED, enabled).apply()
         mutable.update { it.copy(enabled = enabled) }
-        when {
-            enabled && QwenModel.selected != base -> QwenModel.select(base)
-            QwenModel.selected == base -> QwenModel.reloadSelected()
-        }
+        if (QwenModel.selected == QwenModel.Variant.GEMMA) QwenModel.reloadSelected()
     }
 
     @MainThread fun download(client: OkHttpClient = http) {

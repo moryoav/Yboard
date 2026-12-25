@@ -92,7 +92,7 @@ class SwipeDecoder(
         return decodeScored(path, keyCenters, keyWidth, limit, includeFrequency = true).map { it.word }
     }
 
-    /** Geometry candidates for Qwen. Frequency is disabled in the production local-model path. */
+    /** Geometry candidates for the local model. Frequency is disabled in the production local-model path. */
     @Synchronized
     fun decodeScored(path: List<Pt>, keyCenters: Map<Char, Pt>, keyWidth: Float, limit: Int = 24, includeFrequency: Boolean = false): List<Candidate> =
         decodeCandidates(path, keyCenters, keyWidth, limit, includeFrequency, recover = false)

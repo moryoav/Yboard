@@ -34,11 +34,9 @@ class KeyboardSmokeInstrumentation : Instrumentation() {
         try {
             val mode = args.getString("mode")
             if (mode == "qwen_core") {
-                result.putString("result", QwenChecks.core(targetContext, args.getString("model")))
+                result.putString("result", QwenChecks.core(this, args.getString("model")))
             } else if (mode == "qwen_download") {
-                result.putString("result", QwenChecks.download(targetContext, args.getString("variant")))
-            } else if (mode == "qwen_switch") {
-                result.putString("result", QwenChecks.switch(this, args.getString("model")))
+                result.putString("result", QwenChecks.download(this))
             } else if (mode == "personal_gemma" || mode == "personal_gemma_reopen") {
                 result.putString("result", PersonalGemmaChecks.run(this, mode.endsWith("reopen")))
             } else if (mode == "prediction_benchmark") {

@@ -195,7 +195,7 @@ object LocalQwen {
         val done = java.util.concurrent.CountDownLatch(1)
         var answer: kotlin.Result<Result>? = null
         predict(context, prefix) { answer = it; done.countDown() }
-        check(done.await(60, TimeUnit.SECONDS)) { "Qwen benchmark timed out" }
+        check(done.await(60, TimeUnit.SECONDS)) { "Prediction timed out" }
         return checkNotNull(answer).getOrThrow()
     }
 }

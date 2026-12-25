@@ -94,7 +94,7 @@ object SettingsIndex {
         SettingEntry("Typing diagnostics", Screen.TYPING, TYPING, "debug logging record export glide suggestions predictions corrections"),
         SettingEntry("Word suggestions", Screen.TYPING, "$TYPING › Suggestions", "suggestions strip words הצעות"),
         SettingEntry("Next-word predictions", Screen.TYPING, "$TYPING › Suggestions", "predict next word"),
-        SettingEntry("Local predictions", Screen.AI_MODELS, Screen.AI_MODELS.title, "qwen gemma llm ai offline download model typing swipe prediction context"),
+        SettingEntry("Local predictions", Screen.AI_MODELS, Screen.AI_MODELS.title, "gemma llm ai offline download model typing swipe prediction context"),
         SettingEntry("Personal Gemma", Screen.AI_MODELS, Screen.AI_MODELS.title, "custom private sign in email cloudflare download key fine tuning adapter personalized"),
         SettingEntry("AI models", Screen.AI_MODELS, "AI models", "model reasoning thinking effort prediction voice transcription", null),
         SettingEntry("Dictation review", Screen.AI_MODELS, "AI models", "voice dictation editing model reasoning"),

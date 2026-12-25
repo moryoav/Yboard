@@ -83,7 +83,7 @@ internal object PersonalGemmaChecks {
         }
         val fixtures = test.targetContext.getExternalFilesDir(null)
         if (!reopen && !QwenModel.state.value[base].ready) {
-            QwenModel.importVerified(File(fixtures, "fixture-gemma-base.gguf"), base)
+            QwenModel.importVerified(File(fixtures, "fixture-gemma-base.gguf"))
         }
         check(QwenModel.state.value[base].ready)
         if (reopen) {
@@ -113,7 +113,6 @@ internal object PersonalGemmaChecks {
 
         test.runOnMainSync {
             QwenModel.acceptGemmaTerms()
-            QwenModel.select(base)
             PersonalGemma.setEnabled(false)
             check(PersonalGemma.setKey(key))
         }

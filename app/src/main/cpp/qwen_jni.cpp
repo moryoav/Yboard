@@ -399,7 +399,7 @@ struct Engine {
 };
 
 void fail(JNIEnv * env, const std::exception & error) { env->ThrowNew(env->FindClass("java/lang/IllegalStateException"), error.what()); }
-Engine * engine(jlong handle) { if (!handle) throw std::runtime_error("Qwen is not loaded"); return reinterpret_cast<Engine *>(handle); }
+Engine * engine(jlong handle) { if (!handle) throw std::runtime_error("The model is not loaded"); return reinterpret_cast<Engine *>(handle); }
 }
 
 extern "C" JNIEXPORT jlong JNICALL Java_com_yboard_keyboard_local_QwenNative_load(JNIEnv * env, jobject, jstring path, jint threads, jstring adapter) {

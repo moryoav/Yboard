@@ -1,7 +1,6 @@
 package com.yboard.keyboard
 
 import android.app.Instrumentation
-import android.content.Context
 import android.os.SystemClock
 import com.yboard.keyboard.local.LocalQwen
 import com.yboard.keyboard.local.QwenModel
@@ -13,37 +12,53 @@ import java.util.concurrent.TimeUnit
 
 /** Real local inference using synthetic sentences only. No API key or cloud request. */
 internal object QwenChecks {
-    fun download(context: Context, variant: String?): String {
+    private val model = QwenModel.Variant.GEMMA
+
+    /** Also covers the switch from a retired model that an earlier version left on the device. */
+    fun download(instrumentation: Instrumentation): String {
+        val context = instrumentation.targetContext
         QwenModel.init(context)
-        val model = variant?.let(QwenModel.Variant::valueOf) ?: QwenModel.selected
-        if (QwenModel.state.value[model].ready) return "Verified ${model.label} already installed"
+        fun gemma() = QwenModel.state.value.gemma
+        if (gemma().ready) return "Verified ${model.label} already installed"
+        val retired = QwenModel.state.value.retired
         fun await(label: String, condition: () -> Boolean) {
-            val deadline = android.os.SystemClock.elapsedRealtime() + 120_000
-            while (!condition() && android.os.SystemClock.elapsedRealtime() < deadline) {
-                QwenModel.state.value[model].error?.let { error(it) }
-                android.os.SystemClock.sleep(100)
+            val deadline = SystemClock.elapsedRealtime() + 120_000
+            while (!condition() && SystemClock.elapsedRealtime() < deadline) {
+                gemma().error?.let { error(it) }
+                SystemClock.sleep(100)
             }
             check(condition()) { "Timed out: $label" }
         }
-        QwenModel.download(context, model)
-        await("download bytes") { QwenModel.state.value[model].let { it.bytes > 2_000_000 || it.ready } }
-        if (!QwenModel.state.value[model].ready) {
-            QwenModel.pause(model)
-            await("pause") { !QwenModel.state.value[model].downloading }
-            if (!QwenModel.state.value[model].ready) {
-                check(QwenModel.state.value[model].bytes > 0)
-                QwenModel.download(context, model)
-                await("verified resume") { QwenModel.state.value[model].ready }
+        instrumentation.runOnMainSync { QwenModel.acceptGemmaTerms() }
+        QwenModel.download(context)
+        await("download bytes") { gemma().let { it.bytes > 2_000_000 || it.ready } }
+        if (!gemma().ready) {
+            QwenModel.pause()
+            await("pause") { !gemma().downloading }
+            if (!gemma().ready) {
+                check(gemma().bytes > 0)
+                if (retired != null) {
+                    check(QwenModel.selected == retired && LocalQwen.predictBlocking("I will be").words.isNotEmpty()) {
+                        "${retired.label} stopped working before ${model.label} was ready"
+                    }
+                }
+                QwenModel.download(context)
+                await("verified resume") { gemma().ready }
             }
         }
         check(QwenModel.file(model).length() == model.size)
-        return "${model.label} public model download, pause, resume, size and SHA-256 verification passed"
+        if (retired != null) await("removal of ${retired.label}") { !QwenModel.file(retired).exists() }
+        instrumentation.waitForIdleSync() // The keyboard cancels predictions when the model changes.
+        check(QwenModel.selected == model && LocalQwen.predictBlocking("I will be").words.isNotEmpty())
+        check(LocalQwen.status.value.model == model)
+        return "${model.label} public model download, pause, resume, size and SHA-256 verification passed" +
+            retired?.let { "; replaced ${it.label}" }.orEmpty()
     }
-    fun core(context: Context, importPath: String?): String {
-        QwenModel.init(context)
-        val model = QwenModel.selected
-        if (importPath != null && !QwenModel.state.value[model].ready) QwenModel.importVerified(File(importPath), model)
-        check(QwenModel.state.value[model].ready) { "Download or import the verified Qwen model first" }
+
+    fun core(instrumentation: Instrumentation, importPath: String?): String {
+        QwenModel.init(instrumentation.targetContext)
+        if (importPath != null && !QwenModel.state.value.gemma.ready) QwenModel.importVerified(File(importPath))
+        check(QwenModel.state.value.gemma.ready) { "Download or import ${model.label} first" }
         val report = JSONArray()
         val fixtures = listOf(
             "automation " to "", "" to "hel", "See you" to "tom", "I will let you" to "", "I will be there" to "s",
@@ -51,7 +66,7 @@ internal object QwenChecks {
         )
         for ((sentence, prefix) in fixtures) {
             val output = LocalQwen.predictBlocking(sentence, prefix)
-            check(output.words.isNotEmpty()) { "Qwen returned no options for a synthetic fixture" }
+            check(output.words.isNotEmpty()) { "${model.label} returned no options for a synthetic fixture" }
             val limit = if (prefix.isEmpty()) 6 else 3
             check(output.candidates.size <= limit && output.candidates.all { it.score.isFinite() && it.score < 0.0 })
             check(output.candidates.zipWithNext().all { (a, b) -> a.score >= b.score })
@@ -62,7 +77,7 @@ internal object QwenChecks {
             } else {
                 check(output.punctuation.isEmpty())
             }
-            if (model == QwenModel.Variant.QWEN3 && sentence == "automation ") {
+            if (sentence == "automation ") {
                 check(output.words.any { it == "is" || it == "and" }) { "A short message fragment produced filler instead of a continuation" }
             }
             report.put(JSONObject().put("sentence", sentence).put("prefix", prefix).put("words", JSONArray(output.words))
@@ -70,92 +85,59 @@ internal object QwenChecks {
                 .put("punctuation", JSONObject(output.punctuation.associate { it.word to it.score }))
                 .put("ms", output.elapsedMs))
         }
-        val values = rank("I will be", listOf("there", "three", "the"))
+        val candidates = listOf("there", "three", "the")
+        val values = rank("I will be", candidates)
         check(values[0] > values[1]) { "Sentence context did not prefer there over three" }
         val geometry = listOf(com.yboard.keyboard.text.SwipeDecoder.Candidate("there", 0f),
             com.yboard.keyboard.text.SwipeDecoder.Candidate("three", .47287515f), com.yboard.keyboard.text.SwipeDecoder.Candidate("the", .47822356f))
         check(com.yboard.keyboard.text.GlideRanking.rank(geometry, values).first() == "there") { "Language probability overwhelmed the gesture's clear detour" }
         report.put(JSONObject().put("rank", "I will be [there, three, the]").put("scores", JSONArray(values.toList())))
-        return JSONObject().put("model", model.label).put("checks", report).toString()
-    }
+        checkPreparedRanking("I will be", candidates, values)
 
-    fun switch(instrumentation: Instrumentation, importPath: String?): String {
-        QwenModel.init(instrumentation.targetContext)
-        val first = QwenModel.Variant.QWEN3
-        val second = QwenModel.Variant.QWEN35
-        if (importPath != null && !QwenModel.state.value[second].ready) QwenModel.importVerified(File(importPath), second)
-        check(QwenModel.state.value[first].ready && QwenModel.state.value[second].ready)
-        val saved = QwenModel.selected
-        try {
-            instrumentation.runOnMainSync { QwenModel.select(first) }
-            val candidates = listOf("there", "three", "the")
-            val initial = rank("I will be", candidates)
-            check(LocalQwen.status.value.model == first)
-            checkPreparedRanking("I will be", candidates, initial)
-            val cancelled = CountDownLatch(1)
-            var stale: Result<DoubleArray>? = null
-            instrumentation.runOnMainSync {
-                LocalQwen.rank("I will be", candidates) { stale = it; cancelled.countDown() }
-                QwenModel.select(second)
-            }
-            check(cancelled.await(10, TimeUnit.SECONDS))
-            check(stale?.exceptionOrNull() is java.util.concurrent.CancellationException)
-            val alternate = rank("I will be", candidates)
-            check(LocalQwen.status.value.model == second)
-            check(alternate.all { it.isFinite() } && !initial.contentEquals(alternate))
-            val hebrew = rank("אני רוצה לשתות", listOf("מים", "שמים"))
-            check(hebrew.all { it.isFinite() } && hebrew[0] > hebrew[1]) { "Hebrew sentence did not prefer water" }
-            instrumentation.runOnMainSync { QwenModel.select(first) }
-            check(rank("I will be", candidates).contentEquals(initial))
-            check(LocalQwen.status.value.model == first)
-            check(QwenModel.state.value[first].ready && QwenModel.state.value[second].ready)
-            return "Both model files stayed ready. Switched engines, cancelled pending ranking, and scored English and Hebrew."
-        } finally {
-            instrumentation.runOnMainSync { QwenModel.select(saved) }
+        val cancelled = CountDownLatch(1)
+        var stale: Result<DoubleArray>? = null
+        instrumentation.runOnMainSync {
+            LocalQwen.rank("I will be", candidates) { stale = it; cancelled.countDown() }
+            LocalQwen.release()
         }
+        check(cancelled.await(10, TimeUnit.SECONDS))
+        check(stale?.exceptionOrNull() is java.util.concurrent.CancellationException)
+        check(rank("I will be", candidates).contentEquals(values)) { "Reloading the model changed its scores" }
+        val hebrew = rank("אני רוצה לשתות", listOf("מים", "שמים"))
+        check(hebrew.all { it.isFinite() } && hebrew[0] > hebrew[1]) { "Hebrew sentence did not prefer water" }
+        return JSONObject().put("model", model.label).put("checks", report).toString()
     }
 
     fun benchmark(instrumentation: Instrumentation): String {
         QwenModel.init(instrumentation.targetContext)
-        val saved = QwenModel.selected
-        val report = JSONArray()
+        check(QwenModel.state.value.gemma.ready) { "Download ${model.label} first" }
         val next = listOf("I will be", "Thanks for sharing the", "אני רוצה לשתות")
         val completions = listOf("See you" to "tom", "I will bring the" to "bo", "אני רוצה לשתות" to "מ")
-        val glides = glideFixtures()
-        try {
-            for (model in QwenModel.Variant.entries) {
-                check(QwenModel.state.value[model].ready) { "Download ${model.label} first" }
-                instrumentation.runOnMainSync { QwenModel.select(model) }
-                val warmup = LocalQwen.predictBlocking("I have a plan")
-                check(warmup.words.isNotEmpty() && LocalQwen.status.value.model == model)
-                val nextTimes = next.map { sentence ->
-                    val output = LocalQwen.predictBlocking(sentence)
-                    check(output.words.isNotEmpty()) { "${model.label} returned no next-word suggestions" }
-                    output.elapsedMs
-                }
-                val completionTimes = completions.map { (sentence, prefix) ->
-                    val output = LocalQwen.predictBlocking(sentence, prefix)
-                    check(output.words.isNotEmpty() && output.words.all { it.startsWith(prefix, true) }) {
-                        "${model.label} returned no matching completion for $prefix"
-                    }
-                    output.elapsedMs
-                }
-                val glideTimes = glides.map { (sentence, words) ->
-                    val start = SystemClock.elapsedRealtime()
-                    val scores = rank(sentence, words)
-                    val elapsed = SystemClock.elapsedRealtime() - start
-                    check(scores.size == words.size && scores.all { it.isFinite() })
-                    elapsed
-                }
-                report.put(JSONObject().put("model", model.label)
-                    .put("nextWordMs", JSONArray(nextTimes))
-                    .put("completionMs", JSONArray(completionTimes))
-                    .put("glideRanking24Ms", JSONArray(glideTimes)))
-            }
-        } finally {
-            instrumentation.runOnMainSync { QwenModel.select(saved) }
+        val warmup = LocalQwen.predictBlocking("I have a plan")
+        check(warmup.words.isNotEmpty() && LocalQwen.status.value.model == model)
+        val nextTimes = next.map { sentence ->
+            val output = LocalQwen.predictBlocking(sentence)
+            check(output.words.isNotEmpty()) { "${model.label} returned no next-word suggestions" }
+            output.elapsedMs
         }
-        return report.toString()
+        val completionTimes = completions.map { (sentence, prefix) ->
+            val output = LocalQwen.predictBlocking(sentence, prefix)
+            check(output.words.isNotEmpty() && output.words.all { it.startsWith(prefix, true) }) {
+                "${model.label} returned no matching completion for $prefix"
+            }
+            output.elapsedMs
+        }
+        val glideTimes = glideFixtures().map { (sentence, words) ->
+            val start = SystemClock.elapsedRealtime()
+            val scores = rank(sentence, words)
+            val elapsed = SystemClock.elapsedRealtime() - start
+            check(scores.size == words.size && scores.all { it.isFinite() })
+            elapsed
+        }
+        return JSONObject().put("model", model.label)
+            .put("nextWordMs", JSONArray(nextTimes))
+            .put("completionMs", JSONArray(completionTimes))
+            .put("glideRanking24Ms", JSONArray(glideTimes)).toString()
     }
 
     private fun glideFixtures(): List<Pair<String, List<String>>> {
@@ -171,64 +153,47 @@ internal object QwenChecks {
     /** Identical batches can be replayed against two builds to compare exact scores and wall time. */
     fun glideBenchmark(instrumentation: Instrumentation): String {
         QwenModel.init(instrumentation.targetContext)
-        val saved = QwenModel.selected
-        val report = JSONArray()
-        try {
-            for (model in QwenModel.Variant.entries) {
-                check(QwenModel.state.value[model].ready) { "Download ${model.label} first" }
-                instrumentation.runOnMainSync { QwenModel.select(model) }
-                rank("I have a plan", listOf("for", "and", "now"))
-                val batches = glideFixtures().map { (sentence, words) ->
-                    check(words.size == 24)
-                    val reference = rank(sentence, words)
-                    check(reference.size == words.size && reference.all { it.isFinite() })
-                    val times = List(4) {
-                        val start = SystemClock.elapsedRealtimeNanos()
-                        val scores = rank(sentence, words)
-                        check(scores.contentEquals(reference)) { "Repeated ranking changed for ${model.label}" }
-                        (SystemClock.elapsedRealtimeNanos() - start) / 1_000_000.0
-                    }
-                    JSONObject().put("sentence", sentence).put("ms", JSONArray(times))
-                        .put("scoreBits", JSONArray(reference.map { it.toRawBits().toString(16) }))
-                }
-                report.put(JSONObject().put("model", model.label).put("batches", JSONArray(batches)))
+        check(QwenModel.state.value.gemma.ready) { "Download ${model.label} first" }
+        rank("I have a plan", listOf("for", "and", "now"))
+        val batches = glideFixtures().map { (sentence, words) ->
+            check(words.size == 24)
+            val reference = rank(sentence, words)
+            check(reference.size == words.size && reference.all { it.isFinite() })
+            val times = List(4) {
+                val start = SystemClock.elapsedRealtimeNanos()
+                val scores = rank(sentence, words)
+                check(scores.contentEquals(reference)) { "Repeated ranking changed for ${model.label}" }
+                (SystemClock.elapsedRealtimeNanos() - start) / 1_000_000.0
             }
-        } finally {
-            instrumentation.runOnMainSync { QwenModel.select(saved) }
+            JSONObject().put("sentence", sentence).put("ms", JSONArray(times))
+                .put("scoreBits", JSONArray(reference.map { it.toRawBits().toString(16) }))
         }
-        return report.toString()
+        return JSONObject().put("model", model.label).put("batches", JSONArray(batches)).toString()
     }
 
     fun glidePruning(instrumentation: Instrumentation): String {
         QwenModel.init(instrumentation.targetContext)
-        val saved = QwenModel.selected
-        val model = QwenModel.Variant.GEMMA
-        check(QwenModel.state.value[model].ready)
-        try {
-            instrumentation.runOnMainSync { QwenModel.select(model) }
-            val report = glideFixtures().map { (sentence, words) ->
-                val all = words.mapIndexed { index, word -> com.yboard.keyboard.text.SwipeDecoder.Candidate(word, index * 0.19f) }
-                val eligible = com.yboard.keyboard.text.GlideRanking.eligible(all)
-                val expected = rank(sentence, words).copyOf(eligible.size)
-                val fullTimes = mutableListOf<Double>()
-                val prunedTimes = mutableListOf<Double>()
-                var timing: LocalQwen.RankTiming? = null
-                repeat(6) {
-                    val start = SystemClock.elapsedRealtimeNanos()
-                    check(rank(sentence, eligible.map { it.word }) { phase -> timing = phase }.contentEquals(expected))
-                    prunedTimes.add((SystemClock.elapsedRealtimeNanos() - start) / 1_000_000.0)
-                    val after = SystemClock.elapsedRealtimeNanos()
-                    check(rank(sentence, words).copyOf(eligible.size).contentEquals(expected))
-                    fullTimes.add((SystemClock.elapsedRealtimeNanos() - after) / 1_000_000.0)
-                }
-                check(checkNotNull(timing).scoringMs > 0)
-                JSONObject().put("candidates", all.size).put("retained", eligible.size)
-                    .put("fullMs", JSONArray(fullTimes)).put("prunedMs", JSONArray(prunedTimes))
+        check(QwenModel.state.value.gemma.ready) { "Download ${model.label} first" }
+        val report = glideFixtures().map { (sentence, words) ->
+            val all = words.mapIndexed { index, word -> com.yboard.keyboard.text.SwipeDecoder.Candidate(word, index * 0.19f) }
+            val eligible = com.yboard.keyboard.text.GlideRanking.eligible(all)
+            val expected = rank(sentence, words).copyOf(eligible.size)
+            val fullTimes = mutableListOf<Double>()
+            val prunedTimes = mutableListOf<Double>()
+            var timing: LocalQwen.RankTiming? = null
+            repeat(6) {
+                val start = SystemClock.elapsedRealtimeNanos()
+                check(rank(sentence, eligible.map { it.word }) { phase -> timing = phase }.contentEquals(expected))
+                prunedTimes.add((SystemClock.elapsedRealtimeNanos() - start) / 1_000_000.0)
+                val after = SystemClock.elapsedRealtimeNanos()
+                check(rank(sentence, words).copyOf(eligible.size).contentEquals(expected))
+                fullTimes.add((SystemClock.elapsedRealtimeNanos() - after) / 1_000_000.0)
             }
-            return JSONArray(report).toString()
-        } finally {
-            instrumentation.runOnMainSync { QwenModel.select(saved) }
+            check(checkNotNull(timing).scoringMs > 0)
+            JSONObject().put("candidates", all.size).put("retained", eligible.size)
+                .put("fullMs", JSONArray(fullTimes)).put("prunedMs", JSONArray(prunedTimes))
         }
+        return JSONArray(report).toString()
     }
 
     fun rank(sentence: String, candidates: List<String>, onTiming: ((LocalQwen.RankTiming) -> Unit)? = null): DoubleArray {

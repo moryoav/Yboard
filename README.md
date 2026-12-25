@@ -21,7 +21,7 @@ A clean, customizable Android keyboard for English and Hebrew, styled after Gboa
 - Long-press: accents (é ñ…), numbers, punctuation; comma → emoji
 - Space-bar slide moves the cursor, vibration & sound with strength/volume
 - Quiet hours: under Sound & vibration, set a daily start and end time and pause key sounds, vibration, or both. Overnight schedules are supported; matching times mean all day. Usual settings resume afterward.
-- Typing predictions and swipe ranking use a local Qwen or Gemma model. Download and choose a model under **AI models → Local predictions**. Voice typing, name spellings and emoji sprinkle use your OpenAI key.
+- Typing predictions and swipe ranking use Gemma 3 270M on the phone. Download it under **AI models → Local predictions**. Voice typing, name spellings and emoji sprinkle use your OpenAI key.
 - Font: Google Sans (what Gboard uses), bundled under the SIL Open Font License, trimmed to
   Latin + Hebrew (`res/font/`, license in `assets/licenses/`)
 - Registers as ONE keyboard (no Android subtypes); 🌐 only flips English/Hebrew and never
@@ -36,8 +36,8 @@ A clean, customizable Android keyboard for English and Hebrew, styled after Gboa
 - Dictionaries: Google's open-source Android keyboard (AOSP LatinIME) word lists, English +
   Hebrew, 60k words each, Apache-2.0 (`assets/dict/`, notices in `assets/licenses/`).
 - Swipe typing works in ordinary text editors even when an app requests no suggestions. Password and numeric fields retain their specialized behavior.
-- Swipe geometry supplies plausible words, then the selected model ranks them using the full sentence. Word frequencies do not rank swipe results. A rejected swipe guess is not learned as an accepted word.
-- Tap a suggestion while typing to accept it and insert a space. The selected model supplies next-word predictions and prefix completions using the full current sentence and one preceding sentence.
+- Swipe geometry supplies plausible words, then the local model ranks them using the full sentence. Word frequencies do not rank swipe results. A rejected swipe guess is not learned as an accepted word.
+- Tap a suggestion while typing to accept it and insert a space. The local model supplies next-word predictions and prefix completions using the full current sentence and one preceding sentence.
 - Tap inside an earlier word in an editable draft to see replacements. Yboard replaces just that word when you pick a suggestion.
 - A resident model and reusable sentence context reduce repeated work while typing. See [prediction behavior, model provenance and validation](docs/predictions.md).
 - Choose a model and reasoning level for each cloud text feature in AI models. Load available model IDs from your OpenAI account.
