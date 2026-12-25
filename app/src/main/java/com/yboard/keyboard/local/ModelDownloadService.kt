@@ -78,7 +78,7 @@ class ModelDownloadService : Service() {
         .setProgress(100, percent, false).setOngoing(true).build()
 
     private fun stopped(reason: String) =
-        notification("Gemma isn't downloaded yet", reason, STOPPED_ID, MainActivity.OPEN_AI_MODELS)
+        notification("Gemma isn't downloaded yet", reason, STOPPED_ID, MainActivity.OPEN_GEMMA)
             .setStyle(Notification.BigTextStyle().bigText(reason)).setAutoCancel(true).build()
 
     private fun notification(title: String, text: String, id: Int, screen: String?): Notification.Builder {
@@ -89,7 +89,7 @@ class ModelDownloadService : Service() {
             .setContentTitle(title)
             .setContentText(text)
             .setOnlyAlertOnce(true)
-            .setContentIntent(PendingIntent.getActivity(this, id, open, PendingIntent.FLAG_IMMUTABLE))
+            .setContentIntent(PendingIntent.getActivity(this, id, open, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
     }
 
     companion object {

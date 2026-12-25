@@ -15,9 +15,11 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
@@ -58,7 +60,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.yboard.keyboard.R
 import com.yboard.keyboard.settings.YboardSettings
-import com.yboard.keyboard.ui.theme.BrandBrush
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -85,7 +86,8 @@ fun ScreenScaffold(
             )
         },
     ) { padding ->
-        Column(Modifier.padding(padding).fillMaxSize()) {
+        // Ends above an open keyboard, so that a field low on the page stays visible.
+        Column(Modifier.padding(padding).consumeWindowInsets(padding).imePadding().fillMaxSize()) {
             if (preview != null) {
                 KeyboardPreview(preview, Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
             }

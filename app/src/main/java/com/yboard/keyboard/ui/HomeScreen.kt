@@ -49,6 +49,7 @@ fun HomeScreen(
     settings: YboardSettings,
     onOpen: (Screen) -> Unit,
     onSearchPick: (SettingEntry) -> Unit = { onOpen(it.screen) },
+    onGemma: () -> Unit = { onOpen(Screen.TYPING) },
 ) {
     val context = LocalContext.current
     val catalog by QwenModel.state.collectAsState()
@@ -106,7 +107,7 @@ fun HomeScreen(
             Spacer(Modifier.height(16.dp))
         } else if (oldModel != null) {
             SmallerGemmaCard(oldModel, catalog.gemma) {
-                if (QwenModel.requiresTerms()) onOpen(Screen.AI_MODELS) else QwenModel.download(context)
+                if (QwenModel.requiresTerms()) onGemma() else QwenModel.download(context)
             }
             Spacer(Modifier.height(16.dp))
         } else if (others.isNotEmpty() && !(android.os.Build.VERSION.SDK_INT >= 36 && settings.hideSystemBar)) {
@@ -128,27 +129,28 @@ fun HomeScreen(
             placeholder = { Text("Tap here to try Yboard…") },
         )
 
-        Section("Personalize") {
+        Section("Look") {
             NavRow(R.drawable.ic_palette, "Themes", "${com.yboard.keyboard.settings.ThemePresets.visible.size} ready-made looks, plus your own") { onOpen(Screen.THEMES) }
             RowDivider()
             NavRow(R.drawable.ic_tune, "Customize look", "Transparency, colors, effects, photo, fonts") { onOpen(Screen.CUSTOMIZE) }
             RowDivider()
-            NavRow(R.drawable.ic_height, "Layout & size", "Height, number row, one-handed mode") { onOpen(Screen.LAYOUT) }
+            NavRow(R.drawable.ic_height, "Layout & size", "Height, number row, toolbar, one-handed") { onOpen(Screen.LAYOUT) }
         }
         Section("Typing") {
-            NavRow(R.drawable.ic_text_fields, "Typing", "Suggestions, autocorrect, swipe typing") { onOpen(Screen.TYPING) }
+            NavRow(R.drawable.ic_text_fields, "Typing", "Suggestions, swipe typing, Gemma, email") { onOpen(Screen.TYPING) }
             RowDivider()
-            NavRow(R.drawable.ic_book, "My words", myWordsSummary(settings)) { onOpen(Screen.MY_WORDS) }
-            RowDivider()
-            NavRow(R.drawable.ic_vibration, "Sound & vibration", "Vibration and click sounds") { onOpen(Screen.SOUND) }
+            NavRow(R.drawable.ic_book, Screen.WORDS.title, "My words, text shortcuts, learned words") { onOpen(Screen.WORDS) }
             RowDivider()
             NavRow(R.drawable.ic_language, "Languages", "English and עברית") { onOpen(Screen.LANGUAGES) }
             RowDivider()
-            NavRow(R.drawable.ic_mic, "Voice typing (AI)", "Talk instead of typing: your OpenAI key, microphone") { onOpen(Screen.VOICE) }
-            RowDivider()
-            NavRow(R.drawable.ic_tune, "AI models", "Models and reasoning for predictions, voice and editing") { onOpen(Screen.AI_MODELS) }
+            NavRow(R.drawable.ic_vibration, "Sound & vibration", "Vibration and click sounds") { onOpen(Screen.SOUND) }
         }
-        Section {
+        Section("AI") {
+            NavRow(R.drawable.ic_mic, Screen.VOICE.title, "Talk instead of typing") { onOpen(Screen.VOICE) }
+            RowDivider()
+            NavRow(R.drawable.ic_sparkle, Screen.AI_MODELS.title, "Your API key, models and costs") { onOpen(Screen.AI_MODELS) }
+        }
+        Section("App") {
             NavRow(R.drawable.ic_check_circle, Screen.SETUP.title, "Permissions and the Gemma download") { onOpen(Screen.SETUP) }
             RowDivider()
             NavRow(R.drawable.ic_save, Screen.BACKUP.title, "Save everything to a file, or bring it back") { onOpen(Screen.BACKUP) }

@@ -47,9 +47,13 @@ data class SettingEntry(
 object SettingsIndex {
     private const val LOOK = "Customize look"
     private const val LAYOUT = "Layout & size"
+    private const val TOOLBAR = "$LAYOUT › Toolbar"
     private const val TYPING = "Typing"
+    private const val TRAIL = "$TYPING › Swipe trail"
+    private const val WORDS = "Words"
     private const val SOUND = "Sound & vibration"
     private const val VOICE = "Voice typing"
+    private const val OPENAI = "OpenAI"
 
     val all: List<SettingEntry> = listOf(
         // Themes and look
@@ -84,39 +88,36 @@ object SettingsIndex {
         SettingEntry("Lift keyboard", Screen.LAYOUT, LAYOUT, "bottom space gesture bar phone case raise"),
         SettingEntry("Number row", Screen.LAYOUT, "$LAYOUT › Keys", "numbers digits 123 מספרים"),
         SettingEntry("Number hints", Screen.LAYOUT, "$LAYOUT › Keys", "numbers long press"),
-        SettingEntry("Toolbar", Screen.LAYOUT, "$LAYOUT › Keys", "icons bar top"),
-        SettingEntry("Toolbar shortcuts", Screen.TOOLBAR, LAYOUT, "icons order reorder hide show clipboard sticker emoji palette undo mic", null),
-        SettingEntry(ToolbarShortcut.SPRINKLE.label, Screen.TOOLBAR, "$LAYOUT › Toolbar shortcuts", "button sparkle ai add emojis ✨ אימוג'י"),
-        SettingEntry(STICKERS_WITH_SUGGESTIONS, Screen.TOOLBAR, "Toolbar shortcuts › While typing", "sticker icon hide completions predictions"),
+        SettingEntry("Toolbar", Screen.TOOLBAR, LAYOUT, "shortcuts icons bar top order reorder hide show clipboard sticker emoji palette undo mic", null),
+        SettingEntry("Show toolbar", Screen.TOOLBAR, TOOLBAR, "icons bar top hide off"),
+        SettingEntry(ToolbarShortcut.SPRINKLE.label, Screen.TOOLBAR, TOOLBAR, "button sparkle ai add emojis ✨ אימוג'י"),
+        SettingEntry(STICKERS_WITH_SUGGESTIONS, Screen.TOOLBAR, "$TOOLBAR › While typing", "sticker icon hide completions predictions"),
         SettingEntry("Hide Android's switch-keyboard button", Screen.LAYOUT, "$LAYOUT › Keys", "gboard globe switch bar bottom"),
         SettingEntry("One-handed mode", Screen.LAYOUT, LAYOUT, "one hand left right thumb small יד אחת"),
         // Typing
-        SettingEntry("Typing diagnostics", Screen.TYPING, TYPING, "debug logging record export glide suggestions predictions corrections"),
         SettingEntry("Word suggestions", Screen.TYPING, "$TYPING › Suggestions", "suggestions strip words הצעות"),
         SettingEntry("Next-word predictions", Screen.TYPING, "$TYPING › Suggestions", "predict next word"),
-        SettingEntry("Local predictions", Screen.AI_MODELS, Screen.AI_MODELS.title, "gemma llm ai offline download model typing swipe prediction context"),
-        SettingEntry("AI models", Screen.AI_MODELS, "AI models", "model reasoning thinking effort prediction voice transcription", null),
-        SettingEntry("Dictation review", Screen.AI_MODELS, "AI models", "voice dictation editing model reasoning fast mode speed"),
-        SettingEntry("AI usage & cost", Screen.AI_MODELS, "AI models › Usage & estimated cost", "tokens input output cached cost price day week month spending usage", "Usage & estimated cost"),
-        SettingEntry("Text shortcuts", Screen.SHORTCUTS, TYPING, "shortcuts omw abbreviation expand קיצורים", null),
-        SettingEntry("My words", Screen.MY_WORDS, TYPING, "dictionary names slang add word personal מילים מילון", null),
-        SettingEntry("Learn my words", Screen.TYPING, "$TYPING › Suggestions", "learn names slang"),
-        SettingEntry(VIEW_LEARNED_WORDS, Screen.LEARNED_WORDS, "$TYPING › Suggestions", "forget delete remove learned words מילים", null),
+        SettingEntry(GEMMA, Screen.TYPING, TYPING, "local predictions llm ai model offline download typing swipe prediction context"),
         SettingEntry("Email helpers", Screen.TYPING, "$TYPING › Email & passwords", "email @ .com gmail"),
         SettingEntry("Your email", Screen.TYPING, "$TYPING › Email & passwords", "email address gmail מייל", "Email helpers"),
         SettingEntry("Passwords & codes", Screen.TYPING, "$TYPING › Email & passwords", "autofill password login sms code otp סיסמה"),
         SettingEntry("Swipe typing", Screen.TYPING, "$TYPING › Swipe", "swipe glide gesture slide החלקה"),
-        SettingEntry("Show swipe trail", Screen.TYPING, "$TYPING › Swipe", "trail line swipe"),
-        SettingEntry("Trail thickness", Screen.TYPING, "$TYPING › Swipe", "trail thick width line"),
-        SettingEntry("Trail color", Screen.TYPING, "$TYPING › Swipe", "trail rainbow color"),
-        SettingEntry("Trail glow", Screen.TYPING, "$TYPING › Swipe", "trail glow", "Glow"),
+        SettingEntry("Show swipe trail", Screen.SWIPE_TRAIL, TRAIL, "trail line swipe"),
+        SettingEntry("Trail thickness", Screen.SWIPE_TRAIL, TRAIL, "trail thick width line"),
+        SettingEntry("Trail color", Screen.SWIPE_TRAIL, TRAIL, "trail rainbow color"),
+        SettingEntry("Trail glow", Screen.SWIPE_TRAIL, TRAIL, "trail glow", "Glow"),
         SettingEntry("Swipe to delete words", Screen.TYPING, "$TYPING › Swipe", "backspace delete slide"),
         SettingEntry("Auto-capitalization", Screen.TYPING, "$TYPING › Smart typing", "capital caps uppercase"),
         SettingEntry("Double-space period", Screen.TYPING, "$TYPING › Smart typing", "dot full stop space"),
         SettingEntry("Space bar cursor", Screen.TYPING, "$TYPING › Gestures & keys", "cursor move arrows space"),
         SettingEntry("Key popup", Screen.TYPING, "$TYPING › Gestures & keys", "popup preview bigger letter"),
         SettingEntry("Long-press delay", Screen.TYPING, "$TYPING › Gestures & keys", "hold long press time"),
-        SettingEntry("Expand shortcuts", Screen.SHORTCUTS, "Text shortcuts", "shortcuts omw expand"),
+        // Words
+        SettingEntry("My words", Screen.MY_WORDS, WORDS, "dictionary names slang add word personal מילים מילון", null),
+        SettingEntry("Text shortcuts", Screen.SHORTCUTS, WORDS, "shortcuts omw abbreviation expand קיצורים", null),
+        SettingEntry("Expand shortcuts", Screen.SHORTCUTS, "$WORDS › Text shortcuts", "shortcuts omw expand"),
+        SettingEntry("Learn my words", Screen.WORDS, "$WORDS › Learned words", "learn names slang"),
+        SettingEntry(VIEW_LEARNED_WORDS, Screen.LEARNED_WORDS, WORDS, "forget delete remove learned words מילים", null),
         // Sound
         SettingEntry("Vibrate on keypress", Screen.SOUND, SOUND, "vibration haptic buzz רטט"),
         SettingEntry("Vibration strength", Screen.SOUND, SOUND, "vibration strength haptic רטט", "Strength"),
@@ -128,17 +129,22 @@ object SettingsIndex {
         SettingEntry("English", Screen.LANGUAGES, "Languages", "language english אנגלית"),
         SettingEntry("Hebrew keyboard", Screen.LANGUAGES, "Languages", "language hebrew ivrit עברית", "עברית · Hebrew"),
         // Voice
-        SettingEntry("OpenAI API key", Screen.VOICE, VOICE, "openai key api sk מפתח"),
         SettingEntry("Microphone", Screen.VOICE, VOICE, "mic microphone permission מיקרופון"),
         SettingEntry("Languages you speak", Screen.VOICE, VOICE, "voice language hebrew english דיבור"),
         SettingEntry("How to use voice typing", Screen.VOICE, VOICE, "voice talk dictate help קול", "How to use it"),
-        // About
+        // OpenAI
+        SettingEntry(OPENAI, Screen.AI_MODELS, "Your API key, models and costs", "ai models model reasoning thinking effort voice transcription sticker emoji", null),
+        SettingEntry("OpenAI API key", Screen.AI_MODELS, OPENAI, "openai key api sk מפתח"),
+        SettingEntry("Dictation review", Screen.AI_MODELS, "$OPENAI › Models", "voice dictation editing model reasoning fast mode speed"),
+        SettingEntry("AI usage & cost", Screen.AI_USAGE, "$OPENAI › Usage & cost", "tokens input output cached cost price day week month spending usage", null),
+        // App
         SettingEntry(Screen.SETUP.title, Screen.SETUP, "Permissions and the Gemma download", "set up start install turn on keyboard default switch permission microphone notifications הגדרה התקנה הרשאות", null),
         SettingEntry(Screen.BACKUP.title, Screen.BACKUP, "Save everything to a file, or bring it back", "back up export import save load settings file transfer move new phone encrypted password .yboard גיבוי שחזור", null),
         SettingEntry("About Yboard", Screen.ABOUT, "About", "version privacy credits", null),
         SettingEntry(SHARE_YBOARD, Screen.ABOUT, "About", "send download link apk install"),
         SettingEntry(GITHUB_REPOSITORY, Screen.ABOUT, "About", "source code project"),
         SettingEntry("Check for updates", Screen.ABOUT, "About › Updates", "update upgrade apk github release install version", "Updates"),
+        SettingEntry("Typing diagnostics", Screen.TYPING_DIAGNOSTICS, "About", "debug logging record export glide suggestions predictions corrections", null),
     )
 
     /** Settings matching [query]: every word must appear in the name, place or keywords. Best first. */

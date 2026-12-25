@@ -7,22 +7,13 @@ import android.widget.Toast
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.size
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.TextButton
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.painterResource
 import com.yboard.keyboard.R
 import com.yboard.keyboard.keyboard.Feedback
 import com.yboard.keyboard.keyboard.KeySounds
-import com.yboard.keyboard.text.UserWords
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -64,10 +55,7 @@ fun LayoutScreen(settings: YboardSettings, onBack: () -> Unit, onToolbar: () -> 
             SwitchRow("Number hints", "Small numbers on the top row (long-press to type)", settings.showHints) { b ->
                 Prefs.update { it.copy(showHints = b) }
             }
-            SwitchRow("Toolbar", "Shortcut icons above the keys", settings.toolbar) { b ->
-                Prefs.update { it.copy(toolbar = b) }
-            }
-            NavRow(R.drawable.ic_grid, Screen.TOOLBAR.title, "Choose which shortcuts to show and in what order", onToolbar)
+            NavRow(R.drawable.ic_grid, Screen.TOOLBAR.title, "Shortcuts above the keys: which ones and in what order", onToolbar)
             if (android.os.Build.VERSION.SDK_INT >= 36) {
                 SwitchRow(
                     "Hide Android's switch-keyboard button",
@@ -86,16 +74,7 @@ fun LayoutScreen(settings: YboardSettings, onBack: () -> Unit, onToolbar: () -> 
 }
 
 @Composable
-fun TypingScreen(
-    settings: YboardSettings,
-    onBack: () -> Unit,
-    onShortcuts: () -> Unit = {},
-    onMyWords: () -> Unit = {},
-    onLearnedWords: () -> Unit,
-    onDiagnostics: () -> Unit = {},
-) {
-    val context = LocalContext.current
-    var confirmClear by remember { mutableStateOf(false) }
+fun TypingScreen(settings: YboardSettings, onBack: () -> Unit, onTrail: () -> Unit) {
     ScreenScaffold("Typing", onBack) {
         Section("Suggestions") {
             SwitchRow("Word suggestions", "Show completions and spelling corrections as you type", settings.suggestions) { b ->
@@ -105,36 +84,20 @@ fun TypingScreen(
                 "Next-word predictions", "After a space, suggest the word you'll probably type next",
                 settings.nextWords, enabled = settings.suggestions,
             ) { b -> Prefs.update { it.copy(nextWords = b) } }
-            HintText("Tap inside an earlier word to see replacements. Text shortcuts expand when you press space.")
-            NavRow(R.drawable.ic_text_fields, "Text shortcuts", "\"omw\" becomes \"On my way!\" — make your own") { onShortcuts() }
-            NavRow(R.drawable.ic_book, "My words", myWordsSummary(settings)) { onMyWords() }
-            SwitchRow(
-                "Learn my words", "Remember your words, what usually follows them and how you swipe (stays on this phone)",
-                settings.learnWords, enabled = settings.suggestions,
-            ) { b -> Prefs.update { it.copy(learnWords = b) } }
-            NavRow(R.drawable.ic_book, VIEW_LEARNED_WORDS, "Review and remove words in English and Hebrew", onLearnedWords)
-            Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp)) {
-                OutlinedButton(onClick = { confirmClear = true }) {
-                    Icon(painterResource(R.drawable.ic_delete), null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.size(8.dp))
-                    Text("Clear learned words")
-                }
-            }
-            HintText("Hold a suggestion to make Yboard forget a word it learned.")
+            HintText("Tap inside an earlier word to see replacements.")
         }
-        EmailAndPasswordsSection(settings)
         Section("Swipe") {
             SwitchRow("Swipe typing", "Slide your finger across the letters to type a word", settings.swipeTyping) { b ->
                 Prefs.update { it.copy(swipeTyping = b) }
             }
-            SwitchRow("Show swipe trail", "Draw a line where your finger goes", settings.swipeTrail, enabled = settings.swipeTyping) { b ->
-                Prefs.update { it.copy(swipeTrail = b) }
+            if (settings.swipeTyping) {
+                NavRow(R.drawable.ic_gesture, Screen.SWIPE_TRAIL.title, "The line your finger draws: thickness, color and glow", onTrail)
             }
-            if (settings.swipeTyping && settings.swipeTrail) SwipeTrailSettings(settings)
             SwitchRow("Swipe to delete words", "Slide left from backspace to select whole words, let go to delete", settings.backspaceSwipe) { b ->
                 Prefs.update { it.copy(backspaceSwipe = b) }
             }
         }
+        LocalPredictionSection()
         Section("Smart typing") {
             SwitchRow("Auto-capitalization", "Capital letter at the start of each sentence", settings.autoCaps) { b ->
                 Prefs.update { it.copy(autoCaps = b) }
@@ -156,24 +119,7 @@ fun TypingScreen(
             ) { v -> Prefs.update { it.copy(longPressDelay = (v / 10).roundToInt() * 10) } }
             HintText("Long-press a letter for accents (é, ñ…) or numbers, the period for punctuation, and the comma for emoji.")
         }
-        Section {
-            NavRow(R.drawable.ic_info, Screen.TYPING_DIAGNOSTICS.title, "Record and export glide, suggestions, and corrections", onDiagnostics)
-        }
-    }
-    if (confirmClear) {
-        AlertDialog(
-            onDismissRequest = { confirmClear = false },
-            title = { Text("Clear learned words?") },
-            text = { Text("Yboard will forget the words it learned from your typing, what usually follows them and how you swipe, in English and Hebrew. The built-in dictionary stays.") },
-            confirmButton = {
-                TextButton(onClick = {
-                    UserWords.clearAll(context)
-                    confirmClear = false
-                    Toast.makeText(context, "Learned words cleared", Toast.LENGTH_SHORT).show()
-                }) { Text("Clear") }
-            },
-            dismissButton = { TextButton(onClick = { confirmClear = false }) { Text("Cancel") } },
-        )
+        EmailAndPasswordsSection(settings)
     }
 }
 
@@ -225,7 +171,7 @@ fun LanguagesScreen(settings: YboardSettings, onBack: () -> Unit) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun AboutScreen(onBack: () -> Unit, updateCheckRequested: Boolean, onUpdateCheckHandled: () -> Unit) {
+fun AboutScreen(onBack: () -> Unit, onDiagnostics: () -> Unit, updateCheckRequested: Boolean, onUpdateCheckHandled: () -> Unit) {
     val context = LocalContext.current
     val version = remember {
         try { context.packageManager.getPackageInfo(context.packageName, 0).versionName } catch (e: Exception) { null } ?: "1.1"
@@ -268,11 +214,12 @@ fun AboutScreen(onBack: () -> Unit, updateCheckRequested: Boolean, onUpdateCheck
         UpdatesSection(updateCheckRequested, onUpdateCheckHandled)
         Section("Privacy") {
             Text(
-                "Everything you type with the keys, your clipboard history, learned words and themes stay on this phone. " +
-                    "A backup file is encrypted with your password and goes only where you save it. " +
-                    "The AI features use the internet, with your own OpenAI key: voice typing (while the mic is on, " +
-                    "your voice and, for commands, the text just before the cursor), " +
-                    "and the ✨ emoji sprinkle when you tap it. Update checks contact GitHub without sending keyboard text or your OpenAI key. Word predictions and swipe ranking run locally. Model downloads send no typing text.",
+                "What you type with the keys stays on this phone, except when you use an AI feature. " +
+                    "The words Yboard learns from it stay here too. Word predictions and swiping work without the internet.\n\n" +
+                    "The AI features use your own OpenAI key. $AI_SENDS\n\n" +
+                    "A backup file is encrypted with your password and goes only where you save it. Android's own backup, if it is on, " +
+                    "includes your settings, My words and clipboard history, but not your OpenAI key or learned words.\n\n" +
+                    "Update checks contact GitHub without sending keyboard text or your OpenAI key. The Gemma download sends no typing text.",
                 style = MaterialTheme.typography.bodyMedium,
                 modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp),
             )
@@ -288,6 +235,9 @@ fun AboutScreen(onBack: () -> Unit, updateCheckRequested: Boolean, onUpdateCheck
                 style = MaterialTheme.typography.bodyMedium,
                 modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp),
             )
+        }
+        Section {
+            NavRow(R.drawable.ic_info, Screen.TYPING_DIAGNOSTICS.title, "Record and export glide, suggestions, and corrections", onDiagnostics)
         }
         Section {
             Text(

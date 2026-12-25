@@ -23,7 +23,7 @@ A clean, customizable Android keyboard for English and Hebrew, styled after Gboa
 - Long-press: accents (é ñ…), numbers, punctuation; comma → emoji
 - Space-bar slide moves the cursor, vibration & sound with strength/volume
 - Quiet hours: under Sound & vibration, set a daily start and end time and pause key sounds, vibration, or both. Overnight schedules are supported; matching times mean all day. Usual settings resume afterward.
-- Typing predictions and swipe ranking use Gemma 3 270M on the phone, cut to English and Hebrew (123 MB). The setup downloads it, or **AI models → Local predictions** at any time. Voice typing, name spellings and emoji sprinkle use your OpenAI key.
+- Typing predictions and swipe ranking use Gemma 3 270M on the phone, cut to English and Hebrew (123 MB). The setup downloads it, or **Typing → Gemma** at any time. Voice typing, name spellings and emoji sprinkle use your OpenAI key.
 - Font: Google Sans (what Gboard uses), bundled under the SIL Open Font License, trimmed to
   Latin + Hebrew (`res/font/`, license in `assets/licenses/`)
 - Registers as ONE keyboard (no Android subtypes); 🌐 only flips English/Hebrew and never
@@ -35,6 +35,7 @@ A clean, customizable Android keyboard for English and Hebrew, styled after Gboa
 ## Typing smarts
 - Spelling corrections use the built-in dictionaries as you type, even without a downloaded
   model. Tap a correction to apply it.
+- **Words** keeps My words, text shortcuts and learned words in one place.
 - **Learn my words** offers your own words from their second use and the words you usually write next. It also lets you swipe any word you typed once and learns where your finger usually stops short of a key. What it learns stays on the phone and out of Android's cloud backup, unless you save a `.yboard` file.
 - Dictionaries: Google's open-source Android keyboard (AOSP LatinIME) word lists, English +
   Hebrew, 60k words each, Apache-2.0 (`assets/dict/`, notices in `assets/licenses/`).
@@ -43,9 +44,9 @@ A clean, customizable Android keyboard for English and Hebrew, styled after Gboa
 - Tap a suggestion while typing to accept it and insert a space. The local model supplies next-word predictions and prefix completions using the whole message.
 - Tap inside an earlier word in an editable draft to see replacements. Yboard replaces just that word when you pick a suggestion.
 - A resident model and reusable sentence context reduce repeated work while typing. See [prediction behavior, model provenance and validation](docs/predictions.md).
-- Choose a model and reasoning level for each cloud text feature in AI models. Load available model IDs from your OpenAI account. Models with OpenAI's Fast mode also show a checkbox for it: quicker answers at a higher price.
-- AI usage and cost: the AI models screen shows input, output and cached token totals with USD cost estimates for today, the last 7 days and the last 30 days. A model breakdown is available. Cache-write charges and duration-billed speech are included separately.
-- AI stickers: type a message and tap **Sticker** beside the microphone, then preview, recreate or send it. Choose the image model and supported planning level in AI models. The draft is preserved. WhatsApp receives its native sticker type; other apps control how they handle the image. See [AI stickers](docs/stickers.md).
+- Choose a model and reasoning level for each cloud text feature under **OpenAI**. Load available model IDs from your OpenAI account. Models with OpenAI's Fast mode also show a checkbox for it: quicker answers at a higher price.
+- AI usage and cost: **OpenAI → Usage & cost** shows input, output and cached token totals with USD cost estimates for today, the last 7 days and the last 30 days. A model breakdown is available. Cache-write charges and duration-billed speech are included separately.
+- AI stickers: type a message and tap **Sticker** beside the microphone, then preview, recreate or send it. Choose the image model and supported planning level under **OpenAI**. The draft is preserved. WhatsApp receives its native sticker type; other apps control how they handle the image. See [AI stickers](docs/stickers.md).
 - Slide-left-on-backspace deletes whole words.
 - Emoji search in English + Hebrew from Unicode CLDR keywords (`assets/emoji/keywords.tsv`),
   kaomoji tab (`assets/emoji/kaomoji.txt`).
@@ -53,10 +54,11 @@ A clean, customizable Android keyboard for English and Hebrew, styled after Gboa
   RGB lights, 6 synthesized click sounds (`res/raw/key_*.wav`).
 
 ## AI voice typing (OpenAI, your own key)
-- In Voice typing, add your OpenAI API key, allow the microphone, and choose the languages you speak. The key is encrypted with Android Keystore and excluded from Android's own backups and clipboard history. A `.yboard` backup includes it, encrypted with your password.
+- Add your OpenAI API key under **OpenAI**. Allow the microphone and choose the languages you speak under **Voice typing**. The key is encrypted with Android Keystore and excluded from Android's own backups and clipboard history. A `.yboard` backup includes it, encrypted with your password.
 - Tap the keyboard microphone to record. The waveform follows the audio level. Tap the Stop button to submit the recording to `gpt-transcribe` and see the processing animation.
 - The review model receives the full transcript and active draft. It applies spoken edits and inserts dictation at the cursor or selection. For example, “It costs five thousand dollars. Change dollars to euros.” becomes “It costs 5000 euros.”
-- Change the review model, reasoning and Fast mode in **AI models → Dictation review**. The default is `gpt-6-luna` with High reasoning, without Fast mode.
+- Change the review model, reasoning and Fast mode in **Voice typing → Dictation review**. The default is `gpt-6-luna` with High reasoning, without Fast mode.
+- My words go to OpenAI with each recording, so that names come out right. With a key saved, Yboard also sends them to find their spelling in the other language. Learned words are never sent.
 - Typing a key, moving the cursor, or closing the keyboard cancels voice typing. Send the finished draft using the app's Send button.
 
 ## Code map

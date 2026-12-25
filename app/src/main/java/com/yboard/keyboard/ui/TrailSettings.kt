@@ -27,7 +27,21 @@ import kotlin.math.PI
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
-/** Typing → Swipe: how the swipe trail looks (thickness, color, glow), with a live preview. */
+/** Typing → Swipe trail: on or off, and how it looks. */
+@Composable
+fun SwipeTrailScreen(settings: YboardSettings, onBack: () -> Unit) {
+    ScreenScaffold(Screen.SWIPE_TRAIL.title, onBack) {
+        Section {
+            SwitchRow("Show swipe trail", "Draw a line where your finger goes", settings.swipeTrail, enabled = settings.swipeTyping) { b ->
+                Prefs.update { it.copy(swipeTrail = b) }
+            }
+            if (!settings.swipeTyping) HintText("Needs Swipe typing, which is off in Typing.")
+            else if (settings.swipeTrail) SwipeTrailSettings(settings)
+        }
+    }
+}
+
+/** How the swipe trail looks (thickness, color, glow), with a live preview. */
 @Composable
 fun SwipeTrailSettings(settings: YboardSettings) {
     TrailPreview(settings)

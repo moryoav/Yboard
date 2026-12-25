@@ -180,7 +180,7 @@ data class YboardSettings(
     /** Text shortcuts ("omw" -> "On my way!"). */
     val shortcutsOn: Boolean = true,
     val shortcuts: List<Pair<String, String>> = com.yboard.keyboard.text.Shortcuts.defaults,
-    /** Words you added yourself ("My words"), newest first. Stays on this phone. */
+    /** Words you added yourself ("My words"), newest first. */
     val myWords: List<String> = emptyList(),
     /** (English, Hebrew) spellings of your words, so voice typing writes a name in the language you speak. */
     val myWordPairs: List<Pair<String, String>> = emptyList(),

@@ -69,7 +69,6 @@ import com.yboard.keyboard.text.ScoredWord
 import com.yboard.keyboard.text.Suggester
 import com.yboard.keyboard.text.SwipeDecoder
 import com.yboard.keyboard.text.UserWords
-import com.yboard.keyboard.text.WordFreq
 import com.yboard.keyboard.text.WordLearning
 import com.yboard.keyboard.text.WordReplacement
 import com.yboard.keyboard.ui.MainActivity
@@ -1707,7 +1706,7 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
             put("word", slotWords.getOrNull(index))
             put("replacing", replacement?.span?.word ?: lastSwipe?.word ?: currentWord)
         }
-        if (modelNote) { if (modelNoteAction) openApp(MainActivity.OPEN_AI_MODELS); return }
+        if (modelNote) { if (modelNoteAction) openApp(MainActivity.OPEN_GEMMA); return }
         endVoice()
         sprinkle?.let { sp ->
             if (index == 1 && sp.newText != null) undoSprinkle()
@@ -1841,7 +1840,7 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
         val norm = Dictionary.normalize(word)
         val inDict = dictionaries[settings.activeLanguage]?.contains(norm) == true
         if (userWords().isMine(norm)) {
-            Toast.makeText(this, "“$word” is in My words. Remove it in Yboard → Typing → My words", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "“$word” is in My words. Remove it in Yboard → Words → My words", Toast.LENGTH_SHORT).show()
             return
         }
         if (!inDict && userWords().count(norm) > 0) {
@@ -1896,7 +1895,7 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
         if (StickerShare.mimeTypeFor(androidx.core.view.inputmethod.EditorInfoCompat.getContentMimeTypes(editor).toList()) == null) {
             toast("This app doesn't accept WebP stickers from keyboards."); return
         }
-        if (ApiKeyStore.get(this) == null) { toast("Add your OpenAI key first: Yboard → Voice typing"); return }
+        if (ApiKeyStore.get(this) == null) { toast("Add your OpenAI key first: Yboard → OpenAI"); return }
         val ic = currentInputConnection ?: return
         val source = boxTarget(ic)?.second ?: run {
             val selected = ic.getSelectedText(0)?.toString()
@@ -2031,7 +2030,7 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
     /** ✨: the AI adds fitting emojis to your message (or the words you selected). */
     private fun sprinkleEmojis() {
         val key = ApiKeyStore.get(this)
-        if (key == null) { toast("Add your OpenAI key first: Yboard → Voice typing"); return }
+        if (key == null) { toast("Add your OpenAI key first: Yboard → OpenAI"); return }
         if (isPasswordField(editorInfo)) return
         val ic = currentInputConnection ?: return
         val target = boxTarget(ic)
@@ -2157,8 +2156,8 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
         }
         val key = ApiKeyStore.get(this)
         if (key == null) {
-            Toast.makeText(this, "Add your OpenAI key in Yboard → Voice typing", Toast.LENGTH_LONG).show()
-            openApp(MainActivity.OPEN_VOICE)
+            Toast.makeText(this, "Add your OpenAI key in Yboard → OpenAI", Toast.LENGTH_LONG).show()
+            openApp(MainActivity.OPEN_OPENAI)
             return
         }
         if (!pendingVoiceRecording.isPending &&

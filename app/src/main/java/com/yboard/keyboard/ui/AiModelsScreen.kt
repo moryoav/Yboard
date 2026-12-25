@@ -30,61 +30,79 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.text.DecimalFormat
 
+/** What voice typing and the other AI features send. One text for all pages, so that none of them is out of date. */
+internal const val VOICE_SENDS = "When you tap Stop, voice typing sends the recording, My words and the text of the field to OpenAI."
+internal const val AI_SENDS = "$VOICE_SENDS Stickers and emoji sprinkle send your message when you tap them. " +
+    "With a key saved, Yboard also sends My words to OpenAI to find their spelling in the other language."
+
+/** The model IDs of your OpenAI account, once they were loaded. */
+private var accountModels by mutableStateOf(emptyList<String>())
+
 @Composable
-fun AiModelsScreen(settings: YboardSettings, onBack: () -> Unit) {
+fun AiModelsScreen(settings: YboardSettings, onUsage: () -> Unit, onBack: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var available by remember { mutableStateOf(emptyList<String>()) }
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
-    var editing by remember { mutableStateOf<AiFeature?>(null) }
     val statuses by AiStatus.results.collectAsState()
-    ScreenScaffold("AI models", onBack) {
-        LocalPredictionSection()
-        AiUsageSection()
-        HintText("Choose cloud models for the other AI features below.")
-        Section("Text suggestions & editing") {
-            listOf(AiFeature.REVIEW, AiFeature.SPRINKLE, AiFeature.SPELLING).forEach { feature ->
-                val choice = settings.aiModels[feature]
-                NavRow(R.drawable.ic_tune, feature.title,
-                    "${choice.model} · Reasoning: ${reasoningLabel(choice)}" + if (choice.serviceTier != null) " · Fast mode" else "") { editing = feature }
+    ScreenScaffold(Screen.AI_MODELS.title, onBack) {
+        ApiKeySection()
+        Section("Models") {
+            listOf(AiFeature.FILE, AiFeature.REVIEW, AiFeature.SPRINKLE, AiFeature.SPELLING, AiFeature.STICKER).forEach { feature ->
+                ModelRow(feature, settings)
                 statuses[feature]?.let { HintText(it) }
             }
-        }
-        Section("Speech recognition") {
-            val feature = AiFeature.FILE
-            NavRow(R.drawable.ic_mic, feature.title, settings.aiModels[feature].model) { editing = feature }
-        }
-        Section("Image generation") {
-            val feature = AiFeature.STICKER
-            val choice = settings.aiModels[feature]
-            val planning = if (choice.model.startsWith("gpt-image-2.6") && choice.effort != "none") choice.effort else "model default"
-            NavRow(R.drawable.ic_sticker, feature.title,
-                "${choice.model} · Planning: $planning") { editing = feature }
             HintText("Creates a transparent sticker from your message. Preview, recreate and send it from the keyboard. Image generation uses your OpenAI key and is billed separately from text.")
-            statuses[feature]?.let { HintText(it) }
-        }
-        HintText("Speech models must support their transcription endpoint.")
-        OutlinedButton(onClick = {
-            val key = ApiKeyStore.get(context)
-            if (key == null) error = "Add your API key in Voice typing first."
-            else {
-                loading = true
-                error = null
-                scope.launch {
-                    val result = withContext(Dispatchers.IO) { runCatching { OpenAi.models(key) } }
-                    result.onSuccess { available = it }.onFailure { error = OpenAi.friendly(it) }
-                    loading = false
+            HintText("Speech models must support their transcription endpoint.")
+            OutlinedButton(onClick = {
+                val key = ApiKeyStore.get(context)
+                if (key == null) error = "Add your API key first."
+                else {
+                    loading = true
+                    error = null
+                    scope.launch {
+                        val result = withContext(Dispatchers.IO) { runCatching { OpenAi.models(key) } }
+                        result.onSuccess { accountModels = it }.onFailure { error = OpenAi.friendly(it) }
+                        loading = false
+                    }
                 }
+            }, enabled = !loading, modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp)) {
+                Text(if (loading) "Loading models…" else "Load models from my account")
             }
-        }, enabled = !loading, modifier = Modifier.padding(horizontal = 8.dp, vertical = 12.dp)) {
-            Text(if (loading) "Loading models…" else "Load models from my account")
+            if (accountModels.isNotEmpty()) HintText("${accountModels.size} models loaded. Open a feature to search them.")
+            error?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp)) }
         }
-        if (available.isNotEmpty()) HintText("${available.size} models loaded. Open a feature to search them.")
-        error?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(12.dp)) }
+        Section {
+            NavRow(R.drawable.ic_chart, Screen.AI_USAGE.title, "Tokens and estimated cost by day, week and month", onUsage)
+        }
+        Section("Privacy") {
+            Text(
+                "$AI_SENDS OpenAI charges your account for what you use.",
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp),
+            )
+        }
     }
-    editing?.let { feature ->
-        val choice = settings.aiModels[feature]
+}
+
+/** A feature and its model. A tap opens the choice right there. */
+@Composable
+internal fun ModelRow(feature: AiFeature, settings: YboardSettings) {
+    val choice = settings.aiModels[feature]
+    var editing by remember { mutableStateOf(false) }
+    val icon = when (feature) {
+        AiFeature.FILE -> R.drawable.ic_mic
+        AiFeature.STICKER -> R.drawable.ic_sticker
+        else -> R.drawable.ic_tune
+    }
+    val details = when (feature) {
+        AiFeature.FILE -> choice.model
+        AiFeature.STICKER -> "${choice.model} · Planning: " +
+            if (choice.model.startsWith("gpt-image-2.6") && choice.effort != "none") choice.effort else "model default"
+        else -> "${choice.model} · Reasoning: ${reasoningLabel(choice)}" + if (choice.serviceTier != null) " · Fast mode" else ""
+    }
+    NavRow(icon, feature.title, details) { editing = true }
+    if (editing) {
         var model by remember(feature) { mutableStateOf(choice.model) }
         var effort by remember(feature) { mutableStateOf(choice.effort) }
         var effortMenu by remember { mutableStateOf(false) }
@@ -97,7 +115,7 @@ fun AiModelsScreen(settings: YboardSettings, onBack: () -> Unit) {
         val selectedEffort = if (noReasoning && !imagePlanning) "none"
             else effort.takeIf { it in efforts } ?: feature.defaultEffort.takeIf { it in efforts } ?: "low"
         AlertDialog(
-            onDismissRequest = { editing = null },
+            onDismissRequest = { editing = false },
             title = { Text(feature.title) },
             text = {
                 // Fits the dialog into the space above the keyboard, which would cover Save otherwise.
@@ -114,7 +132,7 @@ fun AiModelsScreen(settings: YboardSettings, onBack: () -> Unit) {
                         else -> emptyList()
                     }
                     val search = if (suggested.isNotEmpty() && (model == choice.model || model in suggested)) "" else model
-                    val matches = (listOf(feature.defaultModel, choice.model) + suggested + available.filter { !image || it.startsWith("gpt-image") })
+                    val matches = (listOf(feature.defaultModel, choice.model) + suggested + accountModels.filter { !image || it.startsWith("gpt-image") })
                         .distinct().filter { it.contains(search, true) }
                     if (matches.isNotEmpty()) LazyColumn(Modifier.heightIn(max = 160.dp)) {
                         items(matches.take(40)) { id ->
@@ -154,10 +172,10 @@ fun AiModelsScreen(settings: YboardSettings, onBack: () -> Unit) {
             confirmButton = {
                 TextButton(onClick = {
                     Prefs.update { it.copy(aiModels = it.aiModels.with(feature, AiModel(model, selectedEffort, fast && fastFactor != null))) }
-                    editing = null
+                    editing = false
                 }, enabled = model.isNotBlank() && model.none { it.isWhitespace() }) { Text("Save") }
             },
-            dismissButton = { TextButton(onClick = { editing = null }) { Text("Cancel") } },
+            dismissButton = { TextButton(onClick = { editing = false }) { Text("Cancel") } },
         )
     }
 }

@@ -103,10 +103,11 @@ fun MyWordsScreen(settings: YboardSettings, onBack: () -> Unit) {
         Section {
             HintText(
                 "Add names, nicknames, slang and brand names Yboard doesn't know, in English or Hebrew. " +
-                    "They show up in suggestions, swipe typing finds them, autocorrect won't change them, " +
+                    "They show up in suggestions, swipe typing finds them, " +
                     "and voice typing spells them your way: in Hebrew when you speak Hebrew, in English when you " +
-                    "speak English. They stay on this phone."
+                    "speak English."
             )
+            HintText("With an OpenAI key, Yboard sends these words to OpenAI so voice typing can write them in both languages.")
         }
 
         Section("Add words") {

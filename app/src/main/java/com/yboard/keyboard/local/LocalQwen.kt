@@ -54,7 +54,7 @@ object LocalQwen {
     }
     private fun ensureLoaded(model: QwenModel.Variant) {
         applyMaintenance()
-        check(QwenModel.state.value[model].ready) { "Download the model under Yboard → AI models → Local predictions." }
+        check(QwenModel.state.value[model].ready) { "Download the model under Yboard → Typing → Gemma." }
         if (loadedModel == model) return
         closeModel()
         mutable.value = Status(loading = true, model = model)

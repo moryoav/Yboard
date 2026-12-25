@@ -2,7 +2,7 @@
 
 Type a message, or select part of it, then tap **Sticker** immediately left of the keyboard microphone. The keyboard creates an image and shows a preview. **Recreate** makes another version of the same message. **Send** hands the previewed WebP to the current app. **Back** returns to typing. The typed draft is preserved.
 
-Choose an image model under **AI models → Sticker images**. The default is GPT Image 2.6 Flare with low planning and medium rendering quality. GPT Image 2.6 models expose low, medium, high or default planning. Other image models use their own defaults. Available model IDs can be loaded from the saved OpenAI account. Unsupported selections report an error rather than silently switching models.
+Choose an image model under **OpenAI → Sticker images**. The default is GPT Image 2.6 Flare with low planning and medium rendering quality. GPT Image 2.6 models expose low, medium, high or default planning. Other image models use their own defaults. Available model IDs can be loaded from the saved OpenAI account. Unsupported selections report an error rather than silently switching models.
 
 Creating or recreating a sticker sends the source message to OpenAI using the saved key and incurs image API charges. Input, output and cached token usage feed the existing daily, weekly and monthly estimates. Known image-model rates use text-input and image-output prices. Unknown rates or missing usage remain marked as incomplete estimates.
 

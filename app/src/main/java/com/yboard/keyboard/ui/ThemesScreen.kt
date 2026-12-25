@@ -35,43 +35,34 @@ import com.yboard.keyboard.settings.YboardSettings
 fun ThemesScreen(settings: YboardSettings, onBack: () -> Unit, onCustomize: () -> Unit) {
     ScreenScaffold("Themes", onBack, preview = settings) {
         Text(
-            "Tap a theme to use it. Every theme can be tweaked in Customize.",
+            "Tap a theme to use it. To make your own, customize one and tap \"Save as my theme\".",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(start = 8.dp, top = 14.dp, end = 8.dp),
+            modifier = Modifier.padding(start = 8.dp, top = 14.dp, end = 8.dp, bottom = 14.dp),
         )
-        Text(
-            "Ready-made",
-            style = MaterialTheme.typography.labelLarge,
-            color = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.padding(start = 8.dp, top = 18.dp, bottom = 10.dp),
-        )
-        ThemeGrid(ThemePresets.visible, settings.theme.id, onDelete = null)
-
-        Text(
-            "My themes",
-            style = MaterialTheme.typography.labelLarge,
-            color = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.padding(start = 8.dp, top = 22.dp, bottom = 10.dp),
-        )
-        if (settings.savedThemes.isEmpty()) {
-            Text(
-                "Make a theme in Customize look and tap \"Save as my theme\" to keep it here.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 8.dp),
-            )
-        } else {
-            ThemeGrid(settings.savedThemes, settings.theme.id, onDelete = { t ->
-                Prefs.update { s -> s.copy(savedThemes = s.savedThemes.filterNot { it.id == t.id }) }
-            })
-        }
-        Spacer(Modifier.height(20.dp))
         Button(onClick = onCustomize, modifier = Modifier.fillMaxWidth().height(52.dp)) {
             Icon(painterResource(R.drawable.ic_tune), null, modifier = Modifier.size(20.dp))
             Spacer(Modifier.size(8.dp))
             Text("Customize this theme")
         }
+        if (settings.savedThemes.isNotEmpty()) {
+            Text(
+                "My themes",
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.padding(start = 8.dp, top = 22.dp, bottom = 10.dp),
+            )
+            ThemeGrid(settings.savedThemes, settings.theme.id, onDelete = { t ->
+                Prefs.update { s -> s.copy(savedThemes = s.savedThemes.filterNot { it.id == t.id }) }
+            })
+        }
+        Text(
+            "Ready-made",
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.padding(start = 8.dp, top = 22.dp, bottom = 10.dp),
+        )
+        ThemeGrid(ThemePresets.visible, settings.theme.id, onDelete = null)
     }
 }
 

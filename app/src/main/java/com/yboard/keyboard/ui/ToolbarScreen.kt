@@ -44,12 +44,18 @@ fun ToolbarScreen(settings: YboardSettings, onBack: () -> Unit) {
         onBack = onBack,
         actions = {
             TextButton(
-                enabled = shortcuts != ToolbarShortcuts(),
+                enabled = settings.toolbar && shortcuts != ToolbarShortcuts(),
                 onClick = { Prefs.update { it.copy(toolbarShortcuts = ToolbarShortcuts()) } },
             ) { Text("Reset") }
         },
     ) {
-        Spacer(Modifier.height(8.dp))
+        Section {
+            SwitchRow(
+                "Show toolbar", "The bar above the keys, with your shortcuts, word suggestions and the microphone", settings.toolbar,
+            ) { b -> Prefs.update { it.copy(toolbar = b) } }
+        }
+        if (!settings.toolbar) return@ScreenScaffold
+        Spacer(Modifier.height(14.dp))
         if (shortcuts.visible.isEmpty()) {
             HintText("All shortcuts are hidden.")
         } else {
@@ -70,7 +76,6 @@ fun ToolbarScreen(settings: YboardSettings, onBack: () -> Unit) {
         }
         Spacer(Modifier.height(6.dp))
         HintText("Use the arrows to set the order from left to right. Turn off a shortcut to hide it.")
-        if (!settings.toolbar) HintText("Turn on Toolbar in Layout & size to see these shortcuts on the keyboard.")
 
         Section {
             shortcuts.order.forEachIndexed { index, shortcut ->

@@ -9,7 +9,6 @@ import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -25,7 +24,6 @@ import androidx.compose.ui.Alignment
 import android.widget.Toast
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -247,20 +245,10 @@ fun CustomizeScreen(settings: YboardSettings, onBack: () -> Unit) {
         }
 
         Spacer(Modifier.height(20.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            OutlinedButton(
-                onClick = { showReset = true },
-                modifier = Modifier.weight(1f).height(52.dp),
-            ) {
-                Icon(painterResource(R.drawable.ic_restore), null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.size(8.dp))
-                Text("Reset")
-            }
-            Button(onClick = { showSave = true }, modifier = Modifier.weight(1.4f).height(52.dp)) {
-                Icon(painterResource(R.drawable.ic_save), null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.size(8.dp))
-                Text("Save as my theme")
-            }
+        Button(onClick = { showSave = true }, modifier = Modifier.fillMaxWidth().height(52.dp)) {
+            Icon(painterResource(R.drawable.ic_save), null, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.size(8.dp))
+            Text("Save as my theme")
         }
     }
 

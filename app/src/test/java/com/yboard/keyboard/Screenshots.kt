@@ -128,13 +128,20 @@ class AppScreensLight {
 
     @Test fun swipeTrailSettings() = paparazzi.snapshot {
         Wrap {
-            androidx.compose.foundation.layout.Column {
-                com.yboard.keyboard.ui.SwipeTrailSettings(
-                    YboardSettings(theme = ThemePresets.dark, trailColor = com.yboard.keyboard.settings.TrailColor.CUSTOM, trailCustomColor = 0xFFFF4FA3.toInt())
-                )
-            }
+            com.yboard.keyboard.ui.SwipeTrailScreen(
+                YboardSettings(theme = ThemePresets.dark, trailColor = com.yboard.keyboard.settings.TrailColor.CUSTOM, trailCustomColor = 0xFFFF4FA3.toInt()),
+                onBack = {},
+            )
         }
     }
+
+    @Test fun words() = paparazzi.snapshot {
+        Wrap { com.yboard.keyboard.ui.WordsScreen(YboardSettings(myWords = listOf("Shmulik", "WhatsApp")), {}, {}, {}, {}) }
+    }
+
+    @Test fun toolbar() = paparazzi.snapshot { Wrap { com.yboard.keyboard.ui.ToolbarScreen(YboardSettings(), onBack = {}) } }
+
+    @Test fun toolbarOff() = paparazzi.snapshot { Wrap { com.yboard.keyboard.ui.ToolbarScreen(YboardSettings(toolbar = false), onBack = {}) } }
 
     @Test fun myWords() = paparazzi.snapshot {
         Wrap {
@@ -156,7 +163,7 @@ class AppScreensLight {
     }
 
     @Test fun voiceScreen() = paparazzi.snapshot {
-        Wrap { com.yboard.keyboard.ui.VoiceScreen(YboardSettings(), onModels = {}, onBack = {}) }
+        Wrap { com.yboard.keyboard.ui.VoiceScreen(YboardSettings(), onKey = {}, onBack = {}) }
     }
 }
 
@@ -173,6 +180,25 @@ class AppScreensTall {
 
     @Test fun themesFull() = paparazzi.snapshot {
         Wrap { ThemesScreen(YboardSettings(theme = ThemePresets.ocean), onBack = {}, onCustomize = {}) }
+    }
+}
+
+class AppScreensLong {
+    @get:Rule
+    val paparazzi = Paparazzi(
+        deviceConfig = DeviceConfig.PIXEL_6.copy(screenHeight = 4600),
+        theme = "android:Theme.Material.Light.NoActionBar",
+    )
+
+    @Test fun homeFull() = paparazzi.snapshot { Wrap { HomeScreen(YboardSettings(), onOpen = {}) } }
+
+    @Test fun typing() = paparazzi.snapshot { Wrap { com.yboard.keyboard.ui.TypingScreen(YboardSettings(), onBack = {}, onTrail = {}) } }
+
+    @Test fun openAi() = paparazzi.snapshot { Wrap { com.yboard.keyboard.ui.AiModelsScreen(YboardSettings(), onUsage = {}, onBack = {}) } }
+
+    @Test fun ownThemes() = paparazzi.snapshot {
+        val mine = listOf(ThemePresets.candy.copy(id = "custom_1", name = "My Candy"))
+        Wrap { ThemesScreen(YboardSettings(theme = mine[0], savedThemes = mine), onBack = {}, onCustomize = {}) }
     }
 }
 

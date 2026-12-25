@@ -20,8 +20,9 @@ import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 import java.util.Locale
 
+/** OpenAI → Usage & cost: tokens and estimated cost for a day, a week and a month. */
 @Composable
-fun AiUsageSection() {
+fun AiUsageScreen(onBack: () -> Unit) = ScreenScaffold(Screen.AI_USAGE.title, onBack) {
     val context = LocalContext.current
     var periodName by rememberSaveable { mutableStateOf(UsagePeriod.TODAY.name) }
     val period = UsagePeriod.valueOf(periodName)
@@ -33,7 +34,7 @@ fun AiUsageSection() {
         overview = withContext(Dispatchers.IO) { UsageStore.overview(period) }
     }
     LaunchedEffect(Unit) { while (true) { delay(60_000); tick++ } }
-    Section("Usage & estimated cost", searchable = true) {
+    Section {
         SegmentRow(null, listOf("Day", "Week", "Month"), period.ordinal) { periodName = UsagePeriod.entries[it].name }
         Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             val data = overview

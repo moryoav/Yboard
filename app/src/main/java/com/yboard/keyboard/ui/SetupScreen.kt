@@ -239,7 +239,7 @@ fun SetupScreen(onOpen: (Screen) -> Unit, onClose: () -> Unit) {
                         val needsKey = remember(state.microphone) { state.microphone && ApiKeyStore.get(context) == null }
                         SetupTryIt(
                             gemma, needsKey, onGemma = { show(SetupStep.GEMMA.page) },
-                            onKey = { onOpen(Screen.VOICE) }, onFinish = onClose,
+                            onKey = { onOpen(Screen.AI_MODELS) }, onFinish = onClose,
                         )
                     }
                     else -> SetupStepPage(
@@ -316,7 +316,7 @@ internal fun SetupOverview(state: SetupState, gemma: QwenModel.State, onStep: (S
                 }
             }
             Spacer(Modifier.height(18.dp))
-            Note(R.drawable.ic_lock, "What you type stays on this phone. Only AI features you use send text, with your own OpenAI key.")
+            Note(R.drawable.ic_lock, "What you type stays on this phone. Only the AI features send text, with your own OpenAI key.")
             Spacer(Modifier.height(12.dp))
         }
         Buttons(
@@ -448,7 +448,7 @@ private fun ColumnScope.StepNotes(step: SetupStep, gemma: QwenModel.State, misse
         }
         SetupStep.MICROPHONE -> {
             if (silent) Warning(MICROPHONE_SILENT)
-            Note(R.drawable.ic_info, "Voice typing sends the recording to OpenAI and needs your own OpenAI key. You can add the key later under Voice typing (AI).")
+            Note(R.drawable.ic_info, "Voice typing sends the recording to OpenAI and needs your own OpenAI key. You can add the key later under OpenAI.")
         }
         SetupStep.NOTIFICATIONS -> if (silent) Warning("Notifications are still off. You can turn them on in the settings.")
         SetupStep.UPDATES -> if (missed) Warning("Updates are still blocked. Turn on “Allow from this source”, or do it later.")

@@ -50,7 +50,7 @@ class UserWords private constructor(
     /** "My words" in this language: normalized -> how you spell it. */
     private fun mine(): Map<String, String> = myWords[language].orEmpty()
 
-    /** You added this word yourself (Yboard → My words). */
+    /** You added this word yourself (Yboard → Words → My words). */
     fun isMine(norm: String): Boolean = norm in mine()
 
     fun count(norm: String): Int = maxOf(words[norm]?.count ?: 0, if (norm in mine()) MINE_COUNT else 0)

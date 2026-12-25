@@ -1,7 +1,7 @@
 # Local word predictions
 
 Typing and swipe ranking use Gemma 3 270M Base, cut to English and Hebrew. The setup on a
-new phone downloads it (123 MB), and **AI models → Local predictions** does so at any time.
+new phone downloads it (123 MB), and **Typing → Gemma** does so at any time.
 It runs through the pinned llama.cpp runtime on the device. The download is verified by size
 and SHA-256 and stays in private no-backup storage across app updates.
 

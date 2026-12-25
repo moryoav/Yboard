@@ -129,7 +129,7 @@ object OpenAi {
     /** A message a person understands, for errors that stop voice typing. */
     fun friendly(e: Throwable): String = when {
         e is ApiError && (e.code == 401 || e.code == 403) ->
-            "OpenAI didn't accept your API key. Check it in Yboard → Voice typing."
+            "OpenAI didn't accept your API key. Check it in Yboard → OpenAI."
         e is ApiError && e.code == 429 ->
             "OpenAI says your account is out of credit or busy. Check your OpenAI billing."
         e is ApiError -> "OpenAI: ${e.message}"

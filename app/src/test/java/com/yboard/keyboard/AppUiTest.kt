@@ -33,14 +33,36 @@ class AppUiTest {
         val sprinkle = SettingsIndex.search("emoji sprinkle button").single()
         assertEquals(Screen.TOOLBAR, sprinkle.screen)
         assertEquals(ToolbarShortcut.SPRINKLE.label, sprinkle.target)
-        val localPredictions = SettingsIndex.search("local predictions").first()
-        assertEquals(Screen.AI_MODELS, localPredictions.screen)
-        assertEquals("Local predictions", localPredictions.target)
+        for (query in listOf("gemma", "local predictions")) {
+            val gemma = SettingsIndex.search(query).first()
+            assertEquals(Screen.TYPING, gemma.screen)
+            assertEquals("Gemma", gemma.target)
+        }
+        assertEquals(Screen.AI_MODELS, SettingsIndex.search("api key").first().screen)
+        assertEquals(Screen.AI_USAGE, SettingsIndex.search("cost").first().screen)
+        assertEquals(Screen.SHORTCUTS, SettingsIndex.search("omw").first().screen)
+        assertEquals(Screen.TOOLBAR, SettingsIndex.search("toolbar").first().screen)
+        assertEquals(Screen.TYPING_DIAGNOSTICS, SettingsIndex.search("diagnostics").single().screen)
         assertEquals("Keyboard height", SettingsIndex.search("height").first().title)
         assertTrue(SettingsIndex.search("רקע").isNotEmpty())                // Hebrew words work too
         assertTrue(SettingsIndex.search("swipe color").any { it.title == "Trail color" })  // every word must match
         assertTrue(SettingsIndex.search("").isEmpty())
         assertTrue(SettingsIndex.search("qwzx").isEmpty())
+    }
+
+    @Test
+    fun everySearchResultNamesThePageItOpens() {
+        SettingsIndex.all.filter { it.target != null }.forEach {
+            assertTrue("\"${it.title}\" opens ${it.screen.title}, not ${it.where}", it.where.split(" › ").contains(it.screen.title))
+        }
+    }
+
+    @Test
+    fun privacyTextsAreNotFoldedAway() {
+        // My words says that they are sent; that must not hide behind "How it works".
+        val ui = File("src/main/java/com/yboard/keyboard/ui/MyWordsScreen.kt").readText()
+        val sent = Regex("HintText\\(\"(With an OpenAI key[^\"]*)\"").find(ui)!!.groupValues[1]
+        assertNull(foldPoint(sent))
     }
 
     @Test

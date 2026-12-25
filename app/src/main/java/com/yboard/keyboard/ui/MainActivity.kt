@@ -52,13 +52,16 @@ enum class Screen(val title: String) {
     THEMES("Themes"),
     CUSTOMIZE("Customize look"),
     LAYOUT("Layout & size"),
-    TOOLBAR("Toolbar shortcuts"),
+    TOOLBAR("Toolbar"),
     TYPING("Typing"),
+    SWIPE_TRAIL("Swipe trail"),
     TYPING_DIAGNOSTICS("Typing diagnostics"),
     SOUND("Sound & vibration"),
     LANGUAGES("Languages"),
     VOICE("Voice typing"),
-    AI_MODELS("AI models"),
+    AI_MODELS("OpenAI"),
+    AI_USAGE("Usage & cost"),
+    WORDS("Words"),
     SHORTCUTS("Text shortcuts"),
     MY_WORDS("My words"),
     LEARNED_WORDS("Learned words"),
@@ -114,7 +117,8 @@ class MainActivity : ComponentActivity() {
         const val OPEN_VOICE = "voice"
         const val OPEN_ABOUT = "about"
         const val OPEN_UPDATES = "updates"
-        const val OPEN_AI_MODELS = "ai_models"
+        const val OPEN_OPENAI = "openai"
+        const val OPEN_GEMMA = "gemma"
         const val OPEN_TYPING = "typing"
     }
 }
@@ -197,62 +201,62 @@ fun YboardSettingsApp(openRequest: MutableState<String?> = mutableStateOf(null))
         }
     }
 
-    /** Goes straight to a screen. A setup you haven't finished stays below it. */
-    fun jump(screen: Screen) {
+    /** Goes straight to a screen, or to the setting [target] on it. A setup you haven't finished stays below it. */
+    fun jump(screen: Screen, target: String? = null) {
         stackNames = stackNames.takeWhile { it == Screen.HOME.name || it == Screen.SETUP.name } + screen.name
+        searchTarget = target
     }
 
     val request = openRequest.value
     LaunchedEffect(request) {
-        if (request == MainActivity.OPEN_TYPING) {
-            jump(Screen.TYPING)
-            openRequest.value = null
-        }
-        if (request == MainActivity.OPEN_AI_MODELS) {
-            jump(Screen.AI_MODELS)
-            openRequest.value = null
-        }
-        if (request == MainActivity.OPEN_ABOUT || request == MainActivity.OPEN_UPDATES) {
-            jump(Screen.ABOUT)
-            if (request == MainActivity.OPEN_UPDATES) {
-                searchTarget = "Updates"
+        when (request) {
+            null -> return@LaunchedEffect
+            MainActivity.OPEN_TYPING -> jump(Screen.TYPING)
+            MainActivity.OPEN_GEMMA -> jump(Screen.TYPING, GEMMA)
+            MainActivity.OPEN_OPENAI -> jump(Screen.AI_MODELS)
+            MainActivity.OPEN_VOICE -> jump(Screen.VOICE)
+            MainActivity.OPEN_ABOUT -> jump(Screen.ABOUT)
+            MainActivity.OPEN_UPDATES -> {
+                jump(Screen.ABOUT, "Updates")
                 updateCheckRequested = true
             }
-            openRequest.value = null
         }
-        if (request == MainActivity.OPEN_VOICE) {
-            jump(Screen.VOICE)
-            openRequest.value = null
-        }
+        openRequest.value = null
     }
 
     @Composable
     fun ScreenContent(screen: Screen) {
         when (screen) {
-            Screen.HOME -> HomeScreen(settings, onOpen = { open(it) }, onSearchPick = { open(it.screen, it.target) })
+            Screen.HOME -> HomeScreen(
+                settings, onOpen = { open(it) }, onSearchPick = { open(it.screen, it.target) },
+                onGemma = { open(Screen.TYPING, GEMMA) },
+            )
             Screen.SETUP -> SetupScreen(onOpen = { open(it) }, onClose = ::back)
             Screen.THEMES -> ThemesScreen(settings, onBack = ::back, onCustomize = { open(Screen.CUSTOMIZE) })
             Screen.CUSTOMIZE -> CustomizeScreen(settings, onBack = ::back)
             Screen.LAYOUT -> LayoutScreen(settings, onBack = ::back, onToolbar = { open(Screen.TOOLBAR) })
             Screen.TOOLBAR -> ToolbarScreen(settings, onBack = ::back)
-            Screen.TYPING -> TypingScreen(
-                settings, onBack = ::back,
-                onShortcuts = { open(Screen.SHORTCUTS) },
-                onMyWords = { open(Screen.MY_WORDS) },
-                onLearnedWords = { open(Screen.LEARNED_WORDS) },
-                onDiagnostics = { open(Screen.TYPING_DIAGNOSTICS) },
-            )
+            Screen.TYPING -> TypingScreen(settings, onBack = ::back, onTrail = { open(Screen.SWIPE_TRAIL) })
+            Screen.SWIPE_TRAIL -> SwipeTrailScreen(settings, onBack = ::back)
             Screen.TYPING_DIAGNOSTICS -> TypingDiagnosticsScreen(onBack = ::back)
+            Screen.WORDS -> WordsScreen(
+                settings, onBack = ::back,
+                onMyWords = { open(Screen.MY_WORDS) },
+                onShortcuts = { open(Screen.SHORTCUTS) },
+                onLearnedWords = { open(Screen.LEARNED_WORDS) },
+            )
             Screen.SHORTCUTS -> ShortcutsScreen(settings, onBack = ::back)
             Screen.MY_WORDS -> MyWordsScreen(settings, onBack = ::back)
             Screen.LEARNED_WORDS -> LearnedWordsScreen(settings.activeLanguage, onBack = ::back)
             Screen.SOUND -> SoundScreen(settings, onBack = ::back)
             Screen.LANGUAGES -> LanguagesScreen(settings, onBack = ::back)
-            Screen.VOICE -> VoiceScreen(settings, onModels = { open(Screen.AI_MODELS) }, onBack = ::back)
-            Screen.AI_MODELS -> AiModelsScreen(settings, onBack = ::back)
+            Screen.VOICE -> VoiceScreen(settings, onKey = { open(Screen.AI_MODELS) }, onBack = ::back)
+            Screen.AI_MODELS -> AiModelsScreen(settings, onUsage = { open(Screen.AI_USAGE) }, onBack = ::back)
+            Screen.AI_USAGE -> AiUsageScreen(onBack = ::back)
             Screen.BACKUP -> BackupScreen(onBack = ::back)
             Screen.ABOUT -> AboutScreen(
-                onBack = ::back, updateCheckRequested = updateCheckRequested,
+                onBack = ::back, onDiagnostics = { open(Screen.TYPING_DIAGNOSTICS) },
+                updateCheckRequested = updateCheckRequested,
                 onUpdateCheckHandled = { updateCheckRequested = false },
             )
         }

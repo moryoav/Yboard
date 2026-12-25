@@ -65,7 +65,7 @@ object StickerImages {
             UsageStore.record(AiFeature.STICKER, choice.model, TokenUsage.parse(result.optJSONObject("usage")))
             accounted = true
             val encoded = result.optJSONArray("data")?.optJSONObject(0)?.optString("b64_json").orEmpty()
-            check(encoded.isNotEmpty()) { "The image model returned no image. Choose a GPT Image model in AI models." }
+            check(encoded.isNotEmpty()) { "The image model returned no image. Choose a GPT Image model in Yboard → OpenAI." }
             val image = StickerCodec.encode(context, Base64.decode(encoded, Base64.DEFAULT), choice.model)
             AiStatus.report(AiFeature.STICKER, "Last sticker created with ${choice.model}")
             return image

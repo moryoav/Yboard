@@ -15,6 +15,9 @@ import androidx.compose.ui.unit.dp
 import com.yboard.keyboard.local.LocalQwen
 import com.yboard.keyboard.local.QwenModel
 
+internal const val GEMMA = "Gemma"
+
+/** Typing → Gemma: the model on the phone, its download and its removal. */
 @Composable
 fun LocalPredictionSection() {
     val context = LocalContext.current
@@ -27,7 +30,7 @@ fun LocalPredictionSection() {
     val model = catalog.gemma
     val engineStatus = engine.takeIf { model.ready && it.model == variant }
     val percent = model.percent
-    Section("Local predictions", searchable = true) {
+    Section(GEMMA, searchable = true) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp)) {
             Text("This model powers completions, next-word predictions, and swipe typing offline.", style = MaterialTheme.typography.bodyMedium)
         }

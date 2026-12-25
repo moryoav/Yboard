@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.36.0
+
+- Reorganized the settings into four groups on the home screen: Look, Typing, AI and App. Settings search and the links from the keyboard lead to the new places.
+- Added an OpenAI page for your key, the models and the costs. The key was under Voice typing before.
+- Added a Words page for My words, text shortcuts and learned words.
+- Shortened the Typing page. Gemma is there now, the swipe trail has a page of its own, Email & passwords is at the end, and Typing diagnostics is under About.
+- Moved the switch for the toolbar to the toolbar page, and your own themes above the ready-made ones.
+- Changed Dictation review under Voice typing to open its choice right there.
+- Corrected the privacy texts. My words said that they stay on the phone. With an OpenAI key saved, Yboard sends them to OpenAI to find their spelling in the other language, and again with each voice recording. About now also says that voice typing sends the text of the field and that stickers send your message.
+- Removed the second Reset button from Customize look, and outdated texts about autocorrect and about predictions sent to OpenAI.
+
 ## 1.35.0
 
 - Added a Fast mode checkbox to the model settings of Dictation review, Emoji sprinkle and Name spellings. It appears when the chosen model supports it. OpenAI answers quicker and charges more, for most models twice the price. It is off until you tick it.
