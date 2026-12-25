@@ -109,24 +109,72 @@ class LocalPredictionTest {
         assertEquals("automaton", GlideRanking.rank(clearPath, close, user).first())
     }
 
-    @Test fun personalCompletionOnlyRanksMatchingCandidatesForTypedPrefixes() {
-        val user = UserWords.inMemory("en")
-        user.learn("automation", 7)
-        user.learn("example", 100)
-        val candidates = listOf(ScoredWord("automaton", -2.10), ScoredWord("automation", -2.20), ScoredWord("example", -2.21))
-        assertEquals(listOf("automation", "automaton"), Suggester.modelCompletions("automat", candidates, null, user))
-        assertEquals(listOf("Automaton", "Automation"), Suggester.modelCompletions("Automat", candidates, null, null))
-        assertEquals(listOf("automaton", "automation", "example"), Suggester.modelCompletions("", candidates, null, user))
+    /** Learns a message the way the keyboard does, word by word. */
+    private fun UserWords.write(message: String, times: Int = 1) = repeat(times) {
+        Regex("[\\p{L}'’]+").findAll(message).forEach { learn(it.value, before = message.substring(0, it.range.first)) }
     }
 
-    @Test fun hebrewCountsUseTheSameCompletionBonus() {
-        val user = UserWords.inMemory("he")
-        user.learn("בבית", 4)
-        val candidates = listOf(ScoredWord("בבוקר", -2.10), ScoredWord("בבית", -2.20))
-        assertEquals(listOf("בבית", "בבוקר"), Suggester.modelCompletions("בב", candidates, null, user))
-        user.clear()
-        assertEquals(listOf("בבוקר", "בבית"), Suggester.modelCompletions("בב", candidates, null, user))
+    @Test fun yourOwnWordsAreOfferedFromTheSecondUse() {
+        val user = UserWords.inMemory("en")
+        user.write("the red zebra ran past the zoo and the other zebra")
+        user.write("Zorvik")
+        val model = listOf(ScoredWord("zodiac", -9.0), ScoredWord("zone", -9.5))
+        assertEquals(listOf("zodiac", "zone"), Suggester.completions("zo", model, null, user))
+        user.write("Zorvik")
+        assertEquals(listOf("Zorvik", "zodiac", "zone"), Suggester.completions("zo", model, null, user))
+        // Without a model, and in a field where nothing personal may be used.
+        assertEquals(listOf("Zorvik"), Suggester.completions("zo", emptyList(), null, user))
+        assertEquals(listOf("zodiac", "zone"), Suggester.completions("zo", model, null))
+        user.forget("zorvik")
+        assertEquals(listOf("zodiac", "zone"), Suggester.completions("zo", model, null, user))
+        try {
+            UserWords.setMyWords(listOf("Zohar"))
+            assertEquals(listOf("Zohar"), Suggester.completions("zo", emptyList(), null, UserWords.inMemory("en")))
+        } finally { UserWords.setMyWords(emptyList()) }
     }
+
+    @Test fun habitsGrowWithEveryUseAndDependOnTheWordBefore() {
+        val user = UserWords.inMemory("en")
+        val model = listOf(ScoredWord("morning", -0.7), ScoredWord("luck", -2.0), ScoredWord("evening", -3.0))
+        fun next(before: String) = Suggester.completions("", model, null, user, before)
+        user.write("good evening")
+        assertEquals("morning", next("So good ").first())
+        user.write("good evening", times = 5)
+        assertEquals(listOf("morning", "evening", "luck"), next("So good "))
+        user.write("good evening", times = 20)
+        assertEquals(listOf("evening", "morning", "luck"), next("So good "))
+        assertEquals("morning", next("See you in the ").first())
+        assertEquals("good", next("So good. ").first())   // how this writer starts a sentence
+        // Two uses are enough to be offered, also when the model never thinks of the word.
+        user.write("good gracious")
+        assertFalse("gracious" in next("good "))
+        user.write("good gracious")
+        assertTrue("gracious" in next("good "))
+        assertEquals("gracious", Suggester.completions("gr", listOf(ScoredWord("grief", -7.0)), null, user, "good ").first())
+    }
+
+    @Test fun hebrewHabitsWorkTheSameWay() {
+        val user = UserWords.inMemory("he")
+        val candidates = listOf(ScoredWord("בבוקר", -2.10), ScoredWord("בבית", -2.20))
+        assertEquals(listOf("בבוקר", "בבית"), Suggester.completions("בב", candidates, null, user, "אני "))
+        user.write("אני בבית", times = 4)
+        assertEquals(listOf("בבית", "בבוקר"), Suggester.completions("בב", candidates, null, user, "גם אני "))
+        user.clear()
+        assertEquals(listOf("בבוקר", "בבית"), Suggester.completions("בב", candidates, null, user, "גם אני "))
+    }
+
+    @Test fun placesAreNotWastedOnEndings() {
+        fun offered(prefix: String, vararg words: String) =
+            Suggester.completions(prefix, words.mapIndexed { i, word -> ScoredWord(word, -1.0 - i) }, null)
+        assertEquals(listOf("tomorrow", "tomato"), offered("tom", "tomorrow", "tomorrow-", "tomato", "tomorrow's"))
+        assertEquals(listOf("dana's"), offered("dan", "dana's"))
+        assertEquals(listOf("it", "it's"), offered("i", "it", "it's"))
+        // Once the word itself is typed, the ending is the only thing left to complete.
+        assertEquals(listOf("dana", "dana's"), offered("dana", "dana", "dana's", "dana-"))
+        assertEquals(listOf("don't"), offered("don", "don’t", "don't").map { it.replace('’', '\'') })
+        assertEquals(listOf("Tomorrow"), offered("Tom", "tomorrow"))
+    }
+
     @Test fun productionGestureCostsDoNotUseWordFrequency() {
         val centers = "qwertyuiop".mapIndexed { i, c -> c to Pt(i.toFloat(), 0f) }.toMap() +
             "asdfghjkl".mapIndexed { i, c -> c to Pt(i + 0.5f, 1f) }.toMap() +

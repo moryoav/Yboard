@@ -10,11 +10,13 @@ import java.util.Locale
 import kotlin.math.ln1p
 
 /**
- * Words Yboard learns from you (names, slang, words missing from the dictionary), plus how
- * often you use dictionary words, so suggestions get more personal over time.
+ * Words Yboard learns from you (names, slang, words missing from the dictionary), how often you use
+ * dictionary words and what usually follows them, so suggestions get more personal over time.
  * Stored only on the phone.
  */
-class UserWords private constructor(private val sp: SharedPreferences?, private val language: String) {
+class UserWords private constructor(
+    private val sp: SharedPreferences?, private val nextSp: SharedPreferences?, private val language: String,
+) {
 
     data class LearnedWord(val normalized: String, val spelling: String)
 
@@ -25,6 +27,7 @@ class UserWords private constructor(private val sp: SharedPreferences?, private 
     val cacheRevision: Long get() = revision + mineRevision
     private val handler by lazy { Handler(Looper.getMainLooper()) }
     private var savePending = false
+    internal val next by lazy { NextWords(nextSp?.getString(language, null)) }
 
     init {
         try {
@@ -53,12 +56,34 @@ class UserWords private constructor(private val sp: SharedPreferences?, private 
 
     fun spelling(norm: String): String? = mine()[norm] ?: words[norm]?.spelling
 
-    fun learn(word: String, amount: Int = 1) {
-        record(word, amount)
+    /** Reads what followed each word before it is needed, off the input thread. */
+    internal fun warmUp() { next }
+
+    /** All the uses that [count] is a part of. */
+    internal fun uses(): Int = words.values.sumOf { it.count } + MINE_COUNT * mine().size
+
+    fun learn(word: String, amount: Int = 1, before: String? = null) {
+        record(word, amount, before)
     }
 
-    /** Returns a one-use reversal for the count this occurrence actually added. */
-    internal fun record(word: String, amount: Int): (() -> Unit)? {
+    /**
+     * Counts [word], and that it followed the last word of [before] when that text is known.
+     * Returns a one-use reversal for what this occurrence actually added.
+     */
+    internal fun record(word: String, amount: Int, before: String? = null): (() -> Unit)? {
+        if (before?.lastOrNull()?.isLetterOrDigit() == true) return null  // the end of "4th" is not a word
+        val undoNext = before?.let { next.record(it, word) }
+        val undoUse = recordUse(word, amount)
+        if (undoNext == null && undoUse == null) return null
+        scheduleSave()
+        return {
+            undoNext?.invoke()
+            undoUse?.invoke()
+            scheduleSave()
+        }
+    }
+
+    private fun recordUse(word: String, amount: Int): (() -> Unit)? {
         val clean = word.trim()
         if (clean.length !in 2..32 || clean.any { it.isDigit() || it.isWhitespace() }) return null
         val norm = Dictionary.normalize(clean)
@@ -68,7 +93,6 @@ class UserWords private constructor(private val sp: SharedPreferences?, private 
         e.spelling = clean
         revision++
         if (words.size > MAX_WORDS) trim()
-        scheduleSave()
         var remaining = added
         return {
             if (remaining > 0 && words[norm] === e) {
@@ -76,15 +100,9 @@ class UserWords private constructor(private val sp: SharedPreferences?, private 
                 remaining = 0
                 if (e.count <= 0) words.remove(norm)
                 revision++
-                scheduleSave()
             }
         }
     }
-
-    /** Your most-used learned words (for AI predictions in your style). */
-    fun topWords(n: Int): List<String> =
-        (mine().values.take(n) + words.values.filter { it.count >= KNOWN_AT }.sortedByDescending { it.count }.map { it.spelling })
-            .distinctBy { Dictionary.normalize(it) }.take(n)
 
     fun learnedWords(): List<LearnedWord> {
         val collator = Collator.getInstance(Locale.forLanguageTag(language))
@@ -94,12 +112,14 @@ class UserWords private constructor(private val sp: SharedPreferences?, private 
 
     fun forget(norm: String) {
         if (words.remove(norm) == null) return
+        next.forget(norm)
         revision++
         save()
     }
 
     fun clear() {
         words.clear()
+        next.clear()
         revision++
         scheduleSave()
     }
@@ -152,6 +172,7 @@ class UserWords private constructor(private val sp: SharedPreferences?, private 
         val o = JSONObject()
         words.forEach { (norm, e) -> o.put(norm, org.json.JSONArray().put(e.spelling).put(e.count)) }
         prefs.edit().putString(language, o.toString()).apply()
+        nextSp?.edit()?.putString(language, next.snapshot())?.apply()
     }
 
     companion object {
@@ -159,6 +180,8 @@ class UserWords private constructor(private val sp: SharedPreferences?, private 
         /** Your own words rank like a word you've used a dozen times. */
         private const val MINE_COUNT = 12
         private const val MAX_WORDS = 3000
+        private const val WORDS_FILE = "yboard_words"
+        private const val NEXT_FILE = "yboard_next"
         private val cache = HashMap<String, UserWords>()
 
         /** "My words" by language ("en" / "he"): normalized -> spelling. */
@@ -179,17 +202,18 @@ class UserWords private constructor(private val sp: SharedPreferences?, private 
             (0.10 * ln1p(count.coerceAtLeast(0).toDouble())).coerceAtMost(0.25)
 
         fun get(context: Context, language: String): UserWords = synchronized(cache) {
-            cache.getOrPut(language) {
-                UserWords(context.applicationContext.getSharedPreferences("yboard_words", Context.MODE_PRIVATE), language)
-            }
+            cache.getOrPut(language) { UserWords(file(context, WORDS_FILE), file(context, NEXT_FILE), language) }
         }
 
         /** In-memory only (tests). */
-        fun inMemory(language: String) = UserWords(null, language)
+        fun inMemory(language: String) = UserWords(null, null, language)
 
         fun clearAll(context: Context) {
             synchronized(cache) { cache.values.forEach { it.clear() } }
-            context.applicationContext.getSharedPreferences("yboard_words", Context.MODE_PRIVATE).edit().clear().apply()
+            listOf(WORDS_FILE, NEXT_FILE).forEach { file(context, it).edit().clear().apply() }
         }
+
+        private fun file(context: Context, name: String) =
+            context.applicationContext.getSharedPreferences(name, Context.MODE_PRIVATE)
     }
 }

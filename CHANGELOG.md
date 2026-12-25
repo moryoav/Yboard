@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.29.0
+
+- Added your own words to the suggestions while typing. Names and slang appear from their second use, even without a downloaded model.
+- Added next-word suggestions from what you usually write after a word. A corrected word is taken back.
+- Removed suggestions that only repeat another one, such as “tomorrow-”. The dictionary fills the free places.
+- Excluded learned words from Android's cloud backup. A direct transfer to a new phone still includes them.
+- Fixed learning of a typed word that is followed directly by a swipe.
+
 ## 1.28.0
 
 - Removed Personal Gemma, including email sign-in, training draft sync, and automatic model updates. Predictions and swipe typing continue on the device with Gemma 3 270M.

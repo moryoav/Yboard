@@ -1,21 +1,14 @@
 package com.yboard.keyboard.text
 
-/** A bounded sentence tail shared by learning, local ranking and cloud completions. */
+/** The end of the current sentence, for learning and for finding the word being typed. */
 object PredictionContext {
     const val MAX_BEFORE = 300
-    const val ORDER = 4
     private val tokens = Regex("[\\p{L}\\p{M}]+(?:['’׳״][\\p{L}\\p{M}]+)*")
     private val boundary = Regex("[.!?。！？\\n\\r:;]")
 
     fun words(before: String): List<String> {
         val tail = before.takeLast(MAX_BEFORE).split(boundary).last()
-        return tokens.findAll(tail).map { it.value }.toList().takeLast(ORDER)
-    }
-
-    fun keys(before: String): List<String> {
-        val words = words(before).map { Dictionary.normalize(it.replace('’', '\'')) }
-        return if (words.isEmpty()) listOf(NextWords.START)
-        else (1..words.size).map { words.takeLast(it).joinToString(" ") }
+        return tokens.findAll(tail).map { it.value }.toList()
     }
 
     fun isWordChar(char: Char) = char.isLetter() || Character.getType(char) == Character.NON_SPACING_MARK.toInt() || char in "'’׳״"

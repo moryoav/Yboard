@@ -32,7 +32,8 @@ A clean, customizable Android keyboard for English and Hebrew, styled after Gboa
 
 ## Typing smarts
 - Spelling corrections use the built-in dictionaries as you type, even without a downloaded
-  model. Tap a correction to apply it. Enable **Learn my words** to learn your vocabulary on-device.
+  model. Tap a correction to apply it.
+- **Learn my words** offers your own words from their second use and the words you usually write next. What it learns stays on the phone and out of cloud backups.
 - Dictionaries: Google's open-source Android keyboard (AOSP LatinIME) word lists, English +
   Hebrew, 60k words each, Apache-2.0 (`assets/dict/`, notices in `assets/licenses/`).
 - Swipe typing works in ordinary text editors even when an app requests no suggestions. Password and numeric fields retain their specialized behavior.

@@ -126,8 +126,8 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
     private var suggestionsAllowed = false
     private var learningAllowed = false
     private var predictionFieldActive = false
-    private val wordLearning = WordLearning { word, amount ->
-        personalWords(MyWords.languageOf(word))?.record(word, amount)
+    private val wordLearning = WordLearning { word, amount, before ->
+        personalWords(MyWords.languageOf(word))?.record(word, amount, before)
     }
 
     /** Editor actions associated with suggestion indices ("" = empty slot). */
@@ -145,7 +145,7 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
     private class AutoCorrection(val original: String, val fixed: String, val separator: String)
     private var lastAutoCorrect: AutoCorrection? = null
 
-    private class SwipeCommit(val word: String, val alternatives: List<String>, val cursor: Int?)
+    private class SwipeCommit(val word: String, val alternatives: List<String>, val cursor: Int?, val before: String)
     private data class RecentSwipe(val word: String, val before: String, val offset: Int?, val alternatives: List<String>)
     private val recentSwipes = ArrayDeque<RecentSwipe>()
     private var lastSwipe: SwipeCommit? = null
@@ -554,6 +554,7 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
         if (dictionaries.containsKey(lang) || !loading.add(lang)) return
         worker.execute {
             val d = Dictionary.load(this, lang)
+            UserWords.get(this, lang).warmUp()
             main.post {
                 loading.remove(lang)
                 dictionaries[lang] = d
@@ -734,24 +735,28 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
     }
 
     private fun renderLocal(input: SentenceContext.Input): Boolean {
-        val words = localCompletions(input)
-        if (input.prefix.isNotEmpty()) return renderTypingSuggestions(input.prefix, input.before, words)
+        val model = modelWords(input)
+        if (input.prefix.isNotEmpty()) return renderTypingSuggestions(input.prefix, input.before, model)
+        val words = if (model.isEmpty()) emptyList() else
+            Suggester.completions("", model, dictionaries[settings.activeLanguage], personalWords(), input.before)
         val prediction = qwenResult?.takeIf { qwenInput == input }
         val mark = prediction?.let { PredictedPunctuation.best(input.before, it.candidates, it.punctuation) }
             ?.takeIf { PredictedPunctuation.canInsertBefore(currentInputConnection?.getTextAfterCursor(1, 0)?.firstOrNull()) }
         return renderTypingStrip("", words, "next_word", mark)
     }
 
-    private fun renderTypingSuggestions(prefix: String, before: String, modelWords: List<String> = emptyList()): Boolean {
+    private fun renderTypingSuggestions(prefix: String, before: String, model: List<ScoredWord> = emptyList()): Boolean {
         val suggester = if (prefix.isNotEmpty() && before.getOrNull(before.length - prefix.length - 1)?.isDigit() != true)
             spellingSuggester(MyWords.languageOf(prefix)) else null
-        val completions = if (modelWords.any { it.length > prefix.length }) modelWords
-            else suggester?.dictionaryCompletions(prefix).orEmpty().ifEmpty { modelWords }
+        val words = Suggester.completions(prefix, model, dictionaries[settings.activeLanguage], personalWords(), before.dropLast(prefix.length))
+        val listed = suggester?.dictionaryCompletions(prefix).orEmpty()
+        val completions = if (words.any { it.length > prefix.length }) (words + listed).distinctBy(Dictionary::normalize)
+            else listed.ifEmpty { words }
         val corrections = suggester?.corrections(prefix, allowCompletion = true).orEmpty()
         if (corrections.isNotEmpty()) {
-            val words = (corrections.take(1) + completions.take(1) + corrections.drop(1) + completions.drop(1))
+            val mixed = (corrections.take(1) + completions.take(1) + corrections.drop(1) + completions.drop(1))
                 .distinctBy(Dictionary::normalize)
-            return renderTypingStrip(prefix, words, "spelling")
+            return renderTypingStrip(prefix, mixed, "spelling")
         }
         return renderTypingStrip(prefix, completions, if (prefix.isEmpty()) "next_word" else "completion")
     }
@@ -764,7 +769,7 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
             return true
         }
         val nextWord = source == "next_word"
-        val cased = (if (nextWord) words else words.take(3)).map { word ->
+        val cased = words.take(if (nextWord) 6 else 3).map { word ->
             if (prefix.isEmpty() && shift != ShiftState.OFF && settings.activeLanguage == "en")
                 word.replaceFirstChar { it.uppercaseChar() }
             else word
@@ -780,10 +785,9 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
         return true
     }
 
-    private fun localCompletions(input: SentenceContext.Input): List<String> {
-        if (qwenInput?.sameWord(input) != true) return emptyList()
-        return Suggester.modelCompletions(input.prefix, qwenResult?.candidates.orEmpty(), dictionaries[settings.activeLanguage], personalWords())
-    }
+    /** The model's answer for the word being typed, or nothing while it is on the way. */
+    private fun modelWords(input: SentenceContext.Input): List<ScoredWord> =
+        if (qwenInput?.sameWord(input) == true) qwenResult?.candidates.orEmpty() else emptyList()
 
     private fun requestLocal(input: SentenceContext.Input) {
         if (!QwenModel.selectedState.ready) return
@@ -791,7 +795,8 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
         if (requested?.sameWord(input) == true && input.prefix.startsWith(requested.prefix, true)) return
         val prior = qwenInput
         if (prior?.sameWord(input) == true && input.prefix.startsWith(prior.prefix, true) &&
-            localCompletions(input).any { it.length > input.prefix.length }) return
+            Suggester.completions(input.prefix, modelWords(input), dictionaries[settings.activeLanguage])
+                .any { it.length > input.prefix.length }) return
         if (prior == input) return
         if (failedInput == input && SystemClock.elapsedRealtime() < retryAfter) return
         cancelAiPredictions()
@@ -834,11 +839,14 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
         main.postDelayed(pending, 15)
     }
 
-    private fun learnAccepted(text: String, start: Int?, amount: Int = 1) {
+    /** [before] is the text in front of [text], or null when it is not known. */
+    private fun learnAccepted(text: String, start: Int?, amount: Int = 1, before: String? = null) {
         if (!settings.learnWords || !learningAllowed) return
         val offset = start?.takeIf { it >= 0 }
         LEARNED_TOKEN.findAll(text).forEach { token ->
-            wordLearning.confirm(offset?.plus(token.range.first), token.value, amount)
+            val within = text.substring(0, token.range.first)
+            wordLearning.confirm(offset?.plus(token.range.first), token.value, amount,
+                if (before != null) before + within else within.takeIf { it.isNotBlank() })
         }
     }
 
@@ -846,7 +854,7 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
         val swipe = lastSwipe ?: return
         if (swipeWordBeforeCursor()) {
             typingTrace()?.event("glide_kept") { put("word", swipe.word) }
-            learnAccepted(swipe.word, (swipe.cursor ?: selEnd) - swipe.word.length)
+            learnAccepted(swipe.word, (swipe.cursor ?: selEnd) - swipe.word.length, before = swipe.before)
         }
         lastSwipe = null
     }
@@ -961,19 +969,23 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
         acceptSwipe()
         if (wasSwipe) return false
         val typed = wordBeforeCursor(target?.before)
-        if (typed == "i" && capitalizeTypedPronoun(separator)) return true
+        val before = target?.before?.dropLast(typed.length)
         val start = (target?.cursor ?: selEnd).minus(typed.length).takeIf { it >= 0 }
+        if (typed == "i" && capitalizeTypedPronoun(separator)) {
+            learnAccepted("I", start, before = before)
+            return true
+        }
         if (applyAutoCorrect(separator)) {
             lastAutoCorrect?.let {
                 trackLearningEdit(target, it.fixed + separator, deleteBefore = typed.length)
-                learnAccepted(it.fixed, start)
+                learnAccepted(it.fixed, start, before = before)
             }
             return true
         }
         if (settings.learnWords && learningAllowed && typed.isNotEmpty() &&
             (target?.selected?.isEmpty() ?: (selStart == selEnd))) {
             val insideWord = target?.after?.let { it.firstOrNull()?.let(::isWordElement) == true } ?: cursorInsideWord()
-            if (!insideWord) wordLearning.confirm(start, typed)
+            if (!insideWord) wordLearning.confirm(start, typed, before = before)
         }
         return false
     }
@@ -1153,7 +1165,8 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
                 rejected.add(Dictionary.normalize(ac.original))
                 if (committed) {
                     trackLearningEdit(target, ac.original, deleteBefore = expect.length)
-                    wordLearning.confirm((target?.cursor ?: selEnd) - expect.length, ac.original)
+                    wordLearning.confirm((target?.cursor ?: selEnd) - expect.length, ac.original,
+                        before = target?.before?.dropLast(expect.length))
                 }
                 return
             }
@@ -1512,7 +1525,7 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
 
     private fun learnReplacement(target: Replacement, word: String) {
         trackLearningEdit(target.editor, word, deleteBefore = target.span.left, deleteAfter = target.span.right)
-        wordLearning.confirm(target.start, word, 2)
+        wordLearning.confirm(target.start, word, 2, target.editor.before.dropLast(target.span.left))
     }
 
     private fun swipeContext(before: String, cursor: Int): String? {
@@ -1594,6 +1607,8 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
             }
             val alternatives = ranked.map(::cased).distinct()
             val word = alternatives.first()
+            // The swipe also finishes a word that was typed right before it.
+            val typed = if (lastSwipe == null) PredictionContext.prefix(before) else ""
             acceptSwipe()
             lastAutoCorrect = null
             val space = if (target.selected.isEmpty() &&
@@ -1616,8 +1631,10 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
             }
             if (capitalizeBefore) trackLearningEdit(target, "I$insert", deleteBefore = 1)
             else trackLearningEdit(target, insert)
+            if (typed.isNotEmpty() && space.isNotEmpty())
+                learnAccepted(typed, (target.cursor ?: selEnd) - typed.length, before = before.dropLast(typed.length).takeLast(80))
             if (shift == ShiftState.ON) setShift(ShiftState.OFF)
-            lastSwipe = SwipeCommit(word, alternatives, target.cursor?.plus(insert.length))
+            lastSwipe = SwipeCommit(word, alternatives, target.cursor?.plus(insert.length), (before + space).takeLast(80))
             if (suggestionsAllowed) {
                 if (recentSwipes.size == 32) recentSwipes.removeFirst()
                 recentSwipes.addLast(RecentSwipe(word, (before + space).takeLast(24),
@@ -1757,7 +1774,7 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
     private fun learnSpacedSuggestion(target: EditorTarget?, word: String, replacedLength: Int) {
         val accepted = capitalizePronoun(word)
         trackLearningEdit(target, "$accepted ", deleteBefore = replacedLength)
-        learnAccepted(accepted, (target?.cursor ?: selEnd) - replacedLength, 2)
+        learnAccepted(accepted, (target?.cursor ?: selEnd) - replacedLength, 2, target?.before?.dropLast(replacedLength))
     }
 
     private fun commitSpacedSuggestion(ic: InputConnection, word: String, replacedLength: Int = 0): Boolean {

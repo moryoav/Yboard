@@ -20,13 +20,29 @@ offer spelling corrections for extra, missing, swapped, and mistyped letters in
 unfinished words. Both work without a downloaded model. Tap a suggestion to apply it.
 Press space to keep the spelling you typed.
 Explicit text shortcuts and email helper buttons remain available.
-With **Learn my words** enabled, Yboard gives frequently used words a small,
-capped boost among the model's typed-prefix completions and plausible glide
-matches. Learned vocabulary can also supply names to the gesture lexicon.
-Explicitly choosing a suggestion counts more than keeping an automatic glide
-guess. When you edit a recently learned word in the same field, Yboard removes the
-count from that occurrence and learns the corrected spelling when you finish the edit.
 Historical cloud prediction usage remains readable.
+
+## Your own words
+
+With **Learn my words** enabled, Yboard offers words such as names and slang from
+their second use, even when the model does not suggest them. It also remembers which
+words you usually write after another word, one word back. Completions and next words
+are ranked by the model's probability mixed with both habits. One use hardly counts.
+After about twenty uses of the previous word, your history weighs as much as the model.
+The strip leaves out words that only repeat another one, such as `tomorrow-`, and the
+dictionary fills the remaining places from three typed letters.
+
+Frequently used words also get a small, capped boost among plausible glide matches, and
+learned vocabulary can supply names to the gesture lexicon. Explicitly choosing a
+suggestion counts more than keeping an automatic glide guess. When you edit a recently
+learned word in the same field, Yboard takes back that occurrence, including what it
+followed, and learns the corrected spelling when you finish the edit.
+
+Up to 3,000 words and 4,000 previous words with 32 followers each are kept per language
+in private app storage. They are not part of Android's cloud backup. A direct transfer to
+a new phone includes them. **Clear learned words** deletes everything, and removing one
+word also removes it from what follows other words. Password, email, web address and
+private-learning fields are never learned from.
 
 ## Context and latency
 
@@ -87,7 +103,8 @@ swipe word scoring and cancellation. `qwen_download` checks the public download,
 resume and verification, and the switch from a Qwen model left by an earlier version.
 `prediction_ime` drives the real service in a
 separate synthetic editor to check completion, consecutive suggestion acceptance,
-literal typing, full context, glide ranking, cancellation and private/password fields.
+literal typing, full context, glide ranking, learned words, cancellation and
+private/password fields.
 `spelling_ime` checks corrections during typing and when revisiting a word in the draft.
 These fixtures do not establish broad language accuracy. Phone latency must be measured
 on the actual device.

@@ -1,6 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The OpenAI key never leaves the phone in backups. -->
+<!-- The OpenAI key and what Yboard learned from your typing never leave the phone in backups. -->
 <full-backup-content>
     <exclude domain="sharedpref" path="yboard_secret.xml" />
     <exclude domain="sharedpref" path="yboard_typing_diagnostics.xml" />
+    <exclude domain="sharedpref" path="yboard_words.xml" />
+    <exclude domain="sharedpref" path="yboard_next.xml" />
 </full-backup-content>

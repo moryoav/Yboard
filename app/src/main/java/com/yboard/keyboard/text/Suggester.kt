@@ -4,6 +4,7 @@ import com.yboard.keyboard.keyboard.KeyType
 import com.yboard.keyboard.keyboard.Layouts
 import com.yboard.keyboard.keyboard.Mode
 import kotlin.math.abs
+import kotlin.math.exp
 import kotlin.math.ln
 import kotlin.math.min
 import kotlin.math.sqrt
@@ -266,20 +267,44 @@ class Suggester(
             }
         }
 
-        /** Reorder model candidates for a typed prefix, preserving the model's order at a word boundary. */
-        internal fun modelCompletions(prefix: String, candidates: List<ScoredWord>, dictionary: Dictionary?, user: UserWords?): List<String> {
-            val usage = user?.takeIf { prefix.isNotEmpty() }
-            val matching = candidates.mapNotNull { (word, score) ->
-                val normalized = Dictionary.normalize(word)
-                val spelling = dictionary?.spelling(normalized)
-                    ?: user?.takeIf { it.isKnown(normalized) }?.spelling(normalized)
-                val completion = modelCompletion(prefix, word, spelling) ?: return@mapNotNull null
-                val bonus = usage?.let { UserWords.rankingBonus(it.count(normalized)) } ?: 0.0
-                ScoredWord(completion, score + bonus)
+        /**
+         * The model's words that fit [prefix], best first. With [user] they are mixed with your own words and
+         * with what you usually write next. [before] is the text up to the word being typed.
+         */
+        internal fun completions(
+            prefix: String, candidates: List<ScoredWord>, dictionary: Dictionary?, user: UserWords? = null, before: String = "",
+        ): List<String> {
+            val typed = NextWords.key(prefix)
+            val chances = LinkedHashMap<String, Double>()
+            val spellings = HashMap<String, String>()
+            for ((word, score) in candidates) {
+                val key = NextWords.key(word)
+                if (key.startsWith(typed) && chances.putIfAbsent(key, exp(score)) == null) spellings[key] = word
             }
-            val ordered = if (usage != null) matching.sortedByDescending { it.score } else matching
-            return ordered.map { it.word }.distinct()
+            if (user != null) {
+                val personal = PersonalChance(user, before)
+                val own = if (typed.isEmpty()) emptyList() else user.knownWithPrefix(typed).map { NextWords.key(it.word) }
+                for (word in personal.expected + own) if (word.startsWith(typed) && word != typed) chances.putIfAbsent(word, 0.0)
+                chances.replaceAll { word, chance -> personal.of(word, chance) }
+            }
+            val words = chances.entries.sortedByDescending { it.value }.mapNotNull { (key, _) ->
+                val spelling = dictionary?.spelling(key) ?: user?.takeIf { it.isKnown(key) }?.spelling(key)
+                modelCompletion(prefix, spellings[key] ?: key, spelling)
+            }.distinct()
+            return words.filterNot { wastesPlace(it, typed, words) }
         }
+
+        /** "tomorrow-" is never a finished word, and "dana's" only repeats "dana" when both are offered. */
+        private fun wastesPlace(word: String, typed: String, offered: List<String>): Boolean {
+            val key = NextWords.key(word)
+            if (key.endsWith('-')) return true
+            val base = key.trimEnd { !it.isLetter() }.removeSuffix("'s")
+            return base != key && base != typed && base !in contracted && offered.any { NextWords.key(it) == base }
+        }
+
+        /** "it's" is more than "it" with an ending. */
+        private val contracted = setOf("it", "that", "what", "there", "here", "he", "she", "who", "where", "how", "let",
+            "when", "why", "one", "everyone", "everything", "something", "someone")
 
         /** Prefer established spellings and suppress mixed-case guesses unsupported by the prefix. */
         internal fun modelCompletion(prefix: String, word: String, spelling: String?): String? {

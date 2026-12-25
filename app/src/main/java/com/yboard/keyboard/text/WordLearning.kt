@@ -1,7 +1,7 @@
 package com.yboard.keyboard.text
 
 /** Recent word occurrences in one editor, with no draft text persisted. */
-internal class WordLearning(private val record: (String, Int) -> (() -> Unit)?) {
+internal class WordLearning(private val record: (word: String, amount: Int, before: String?) -> (() -> Unit)?) {
     private data class Occurrence(var start: Int, val word: String, val undo: (() -> Unit)?) {
         val end get() = start + word.length
     }
@@ -12,11 +12,12 @@ internal class WordLearning(private val record: (String, Int) -> (() -> Unit)?) 
 
     fun clear() = recent.clear()
 
-    fun confirm(start: Int?, word: String, amount: Int = 1) {
+    /** [before] is the text in front of the word, or null when it is not known. */
+    fun confirm(start: Int?, word: String, amount: Int = 1, before: String? = null) {
         val previous = recent.lastOrNull { it.start == start && it.word == word }
         if (previous?.undo != null) return
         if (previous != null) recent.remove(previous)
-        val undo = record(word, amount) ?: return
+        val undo = record(word, amount, before) ?: return
         if (start != null && start >= 0) remember(Occurrence(start, word, undo))
     }
 
@@ -28,7 +29,7 @@ internal class WordLearning(private val record: (String, Int) -> (() -> Unit)?) 
             val start = word.start - origin
             val end = start + word.word.length
             if (text.matchesWord(start, word.word) && text.getOrNull(end)?.isTokenChar() == false) {
-                confirm(word.start, word.word)
+                confirm(word.start, word.word, before = text.substring(0, start))
             }
         }
     }

@@ -1,9 +1,7 @@
 package com.yboard.keyboard
 
 import com.yboard.keyboard.settings.YboardSettings
-import com.yboard.keyboard.text.NextWords
 import com.yboard.keyboard.text.Shortcuts
-import com.yboard.keyboard.text.UserWords
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -32,17 +30,5 @@ class ShortcutsAndAiTest {
         assertEquals(s, YboardSettings.fromJson(s.toJson()))
         assertEquals(Shortcuts.defaults, YboardSettings().shortcuts)
         assertFalse(YboardSettings().aiPredictions)   // AI predictions are opt-in
-    }
-
-    @Test
-    fun learnedWordsFeedTheAi() {
-        val u = UserWords.inMemory("en")
-        repeat(3) { u.learn("Dana") }
-        u.learn("once")                               // only seen once: not sent
-        assertEquals(listOf("Dana"), u.topWords(10))
-        val n = NextWords.inMemory("en")
-        repeat(2) { n.learn("love", "you") }
-        n.learn("see", "ya")
-        assertEquals(listOf("love you"), n.topPairs(10))
     }
 }

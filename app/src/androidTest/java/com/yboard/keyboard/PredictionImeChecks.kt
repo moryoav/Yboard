@@ -444,11 +444,9 @@ internal class PredictionImeChecks(private val instrumentation: Instrumentation)
             report.put("passwordKeyboard", if (ownPassword) "Yboard guarded" else "OnePlus protected keyboard")
             checkWordReplacement()
             checkReportedPredictions()
-            if (checkPersonalCompletions()) {
-                report.put("personalCompletion", "Two taps reordered a close match, saved the count, and respected Learn my words")
-            }
+            checkPersonalWords()
             launch("Finished ")
-            report.put("passed", "prefix completion, consecutive taps, punctuation after suggestions, literal spaces at a moved cursor, full sentence, model-ranked swipes, ordered glide queue, cursor and tap cancellation, spacing after completed glides, standalone I, address bar glide, private/password guards, clipped where glide, word-end glide alternatives, edge completion capitalization and next words after a space")
+            report.put("passed", "prefix completion, consecutive taps, punctuation after suggestions, literal spaces at a moved cursor, full sentence, model-ranked swipes, ordered glide queue, cursor and tap cancellation, spacing after completed glides, standalone I, address bar glide, private/password guards, clipped where glide, word-end glide alternatives, edge completion capitalization, next words after a space, and learned words that are offered, saved, switched off and forgotten")
             return report.toString()
         } finally { onMain { Prefs.update { saved } } }
     }
@@ -557,45 +555,48 @@ internal class PredictionImeChecks(private val instrumentation: Instrumentation)
         } finally { onMain { activity.finish() } }
     }
 
-    private fun checkPersonalCompletions(): Boolean {
+    /** A made-up word is offered from its second use, also after the word it followed, until it is forgotten. */
+    private fun checkPersonalWords() {
         val context = instrumentation.targetContext
         val user = UserWords.get(context, "en")
-        val words = listOf("bag", "baby")
+        val word = "zorvikan"
         val prefs = Prefs.current
-        if (prefs.myWords.any { it.lowercase() in words }) return false
-        val original = mutableMapOf<String, Pair<String?, Int>>()
+        fun saved(file: String) = context.getSharedPreferences(file, Context.MODE_PRIVATE).getString("en", "").orEmpty()
+        fun type(value: String) = value.forEach { ime.onKey(KeyDef(KeyType.CHAR, it.toString())) }
+        fun modelAnswered() = field("qwenInput").get(ime) != null
         onMain {
-            for (word in words) {
-                original[word] = user.spelling(word) to user.count(word)
-                user.forget(word)
-            }
+            user.forget(word)
             Prefs.update { it.copy(learnWords = true) }
         }
-        val prefix = "I will bring the ba"
-        val initial = listOf("bag", "baby", "baby's")
         try {
             repeat(2) { use ->
-                launch(prefix)
-                await("familiar completion offered") { if (use == 0) slots() == initial else "bag" in slots() }
-                onMain { ime.onSuggestion(slots().indexOf("bag")) }
-                await("accepted familiar completion") { text() == "I will bring the bag " }
+                launch("I will bring the zor")
+                await("model answer before use ${use + 1}") { modelAnswered() }
+                onMain { check(word !in slots()) { "Offered after $use uses: ${slots()}" } }
+                launch("I will bring ")
+                onMain { type(word); ime.onKey(KeyDef(KeyType.SPACE, " ")) }
+                await("use ${use + 1} learned") { text() == "I will bring $word " && user.count(word) == use + 1 }
             }
-            launch(prefix)
-            await("learned completion moved before a close match") { slots() == listOf("baby", "bag", "baby's") }
-            val persisted = context.getSharedPreferences("yboard_words", Context.MODE_PRIVATE)
-            await("learned count persisted") {
-                JSONObject(persisted.getString("en", "{}").orEmpty()).optJSONArray("bag")?.optInt(1) == 4
+            launch("I will bring the zor")
+            await("learned word completes a prefix") { modelAnswered() && word in slots() }
+            onMain { ime.onSuggestion(slots().indexOf(word)) }
+            await("accepted learned word") { text() == "I will bring the $word " && user.count(word) == 4 }
+            launch("I will bring ")
+            await("learned word expected after the word it followed") { word in slots() }
+            await("words and what follows them saved") {
+                saved("yboard_words").contains(word) && Regex("\\bbring \\d+ (\\S+ \\d+ )*$word 2").containsMatchIn(saved("yboard_next"))
             }
             onMain { Prefs.update { it.copy(learnWords = false) } }
-            await("disabling learning restores the original order") { slots() == initial }
-            return true
+            launch("I will bring the zor")
+            await("learning off hides learned words") { modelAnswered() && slots().any { it.isNotEmpty() } && word !in slots() }
+            onMain {
+                Prefs.update { it.copy(learnWords = true) }
+                user.forget(word)
+            }
+            await("forgotten everywhere") { !saved("yboard_words").contains(word) && !saved("yboard_next").contains(word) }
         } finally {
             onMain {
-                for ((word, entry) in original) {
-                    user.forget(word)
-                    val (spelling, count) = entry
-                    if (spelling != null && count > 0) user.learn(spelling, count)
-                }
+                user.forget(word)
                 Prefs.update { prefs }
             }
         }
@@ -693,15 +694,12 @@ internal class PredictionImeChecks(private val instrumentation: Instrumentation)
         val english = UserWords.get(context, "en")
         val typo = "הקודמץ"
         val correct = "הקודמת"
-        val words = listOf(hebrew to typo, hebrew to correct, english to "teh", english to "the")
-        val original = mutableListOf<Pair<String?, Int>>()
-        onMain {
-            words.forEach { (store, word) ->
-                check(!store.isMine(word))
-                original.add(store.spelling(word) to store.count(word))
-                store.forget(word)
-            }
-        }
+        val typos = listOf(hebrew to typo, english to "teh")
+        onMain { typos.forEach { (store, word) -> store.forget(word) } }
+        val correctBefore = hebrew.count(correct)
+        val theBefore = english.count("the")
+        fun starts(store: UserWords, word: String) = store.next.after("")?.counts?.get(word) ?: 0
+        val correctStarts = starts(hebrew, correct)
         fun type(word: String) = word.forEach { ime.onKey(KeyDef(KeyType.CHAR, it.toString())) }
         fun space() = ime.onKey(KeyDef(KeyType.SPACE, " "))
         fun backspace() = ime.onKey(KeyDef(KeyType.BACKSPACE))
@@ -714,16 +712,19 @@ internal class PredictionImeChecks(private val instrumentation: Instrumentation)
                 autoCaps = false, doubleSpacePeriod = false) } }
             launch("")
             onMain { type(typo); space() }
-            await("Hebrew typo initially counted") { draft() == "$typo " && hebrew.count(typo) == 1 }
+            await("Hebrew typo initially counted") {
+                draft() == "$typo " && hebrew.count(typo) == 1 && starts(hebrew, typo) == 1
+            }
             val persisted = context.getSharedPreferences("yboard_words", Context.MODE_PRIVATE)
             fun storedHebrew() = JSONObject(persisted.getString("he", "{}").orEmpty())
             await("original typo saved") { storedHebrew().has(typo) }
             onMain { backspace(); backspace(); type("ת"); space() }
             await("final-letter correction transfers learning") {
-                draft() == "$correct " && hebrew.count(correct) == 1 && hebrew.count(typo) == 0
+                draft() == "$correct " && hebrew.count(correct) == correctBefore + 1 && hebrew.count(typo) == 0 &&
+                    starts(hebrew, correct) == correctStarts + 1 && starts(hebrew, typo) == 0
             }
             await("corrected word saved without typo") {
-                !storedHebrew().has(typo) && storedHebrew().optJSONArray(correct)?.optInt(1) == 1
+                !storedHebrew().has(typo) && storedHebrew().optJSONArray(correct)?.optInt(1) == correctBefore + 1
             }
 
             launch("")
@@ -733,7 +734,7 @@ internal class PredictionImeChecks(private val instrumentation: Instrumentation)
             onMain { backspace(); type("ת") }
             move(typo.length + 1)
             await("correcting one occurrence preserves the other") {
-                draft() == "$correct $typo " && hebrew.count(correct) == 2 && hebrew.count(typo) == 1
+                draft() == "$correct $typo " && hebrew.count(correct) == correctBefore + 2 && hebrew.count(typo) == 1
             }
 
             onMain { Prefs.update { it.copy(language = "en") } }
@@ -744,10 +745,10 @@ internal class PredictionImeChecks(private val instrumentation: Instrumentation)
             await("spelling suggestion available") { slots().contains("the") }
             onMain { ime.onSuggestion(slots().indexOf("the")) }
             await("selected correction transfers learning") {
-                draft() == "the " && english.count("teh") == 0 && english.count("the") == 2
+                draft() == "the " && english.count("teh") == 0 && english.count("the") == theBefore + 2
             }
             onMain { space() }
-            await("spacing a corrected word does not count it again") { draft() == "the  " && english.count("the") == 2 }
+            await("spacing a corrected word does not count it again") { draft() == "the  " && english.count("the") == theBefore + 2 }
 
             launch("", options = EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING)
             val teaCount = english.count("tea")
@@ -757,12 +758,7 @@ internal class PredictionImeChecks(private val instrumentation: Instrumentation)
             }
         } finally {
             onMain {
-                words.zip(original).forEach { (key, entry) ->
-                    val (store, word) = key
-                    val (spelling, count) = entry
-                    store.forget(word)
-                    if (spelling != null && count > 0) store.learn(spelling, count)
-                }
+                typos.forEach { (store, word) -> store.forget(word) }
                 Prefs.update { saved }
             }
         }
