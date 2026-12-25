@@ -12,6 +12,7 @@ import com.yboard.keyboard.keyboard.EmojiSearchBar
 import com.yboard.keyboard.keyboard.KeyboardRootView
 import com.yboard.keyboard.keyboard.Layouts
 import com.yboard.keyboard.keyboard.Mode
+import com.yboard.keyboard.settings.OneHanded
 import com.yboard.keyboard.settings.PressEffect
 import com.yboard.keyboard.settings.ThemePresets
 import com.yboard.keyboard.settings.YboardSettings
@@ -118,6 +119,13 @@ class NewFeatureShots {
     @Test fun emailKeyboardEmptyBox() = paparazzi.snapshot(board(YboardSettings(theme = ThemePresets.midnight)) {
         it.keyboard.setLayout(Layouts.build(Mode.LETTERS, "en", numberRow = false, multiLang = false, email = true))
         it.toolbar.setSuggestions(listOf("", "dana.levi@gmail.com", ""), 1)
+    })
+
+    /** The tallest keys, the largest letters and the narrow one-handed keyboard: every word still fits its key. */
+    @Test fun emailKeyboardLargestText() = paparazzi.snapshot(board(YboardSettings(
+        theme = ThemePresets.light.copy(fontScale = 1.4f), heightScale = 1.35f, oneHanded = OneHanded.RIGHT,
+    )) {
+        it.keyboard.setLayout(Layouts.build(Mode.LETTERS, "en", numberRow = false, multiLang = false, email = true))
     })
 
     /** Where logins / codes go. On the phone Android draws the chips; plain pills stand in for them here. */

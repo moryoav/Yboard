@@ -444,7 +444,7 @@ class KeyboardView(context: Context) : View(context) {
                     label.length > 1 -> h * 0.36f
                     else -> min(h * 0.55f, r.width() * 0.8f)
                 } * fs
-                drawLabel(canvas, label, cx, cy, size, fg)
+                drawLabel(canvas, label, r, size, fg)
                 if (settings.showHints && k.hint != null) drawHint(canvas, k.hint, r)
             }
             KeyType.PERIOD -> drawPeriod(canvas, ".", r, fg)
@@ -458,7 +458,7 @@ class KeyboardView(context: Context) : View(context) {
             }
             KeyType.SPACE -> {
                 if (layoutDef.letters) {
-                    drawLabel(canvas, Layouts.languageName(layoutDef.language), cx, cy, h * 0.3f * fs, fg)
+                    drawLabel(canvas, Layouts.languageName(layoutDef.language), r, h * 0.3f * fs, fg)
                 }
             }
             KeyType.SHIFT -> {
@@ -483,7 +483,7 @@ class KeyboardView(context: Context) : View(context) {
                 drawIcon(canvas, res, cx, cy, min(h * 0.6f, maxIcon), fg)
             }
             KeyType.SYMBOLS, KeyType.SYMBOLS2, KeyType.LETTERS ->
-                drawLabel(canvas, k.label, cx, cy, h * 0.34f * fs, fg)
+                drawLabel(canvas, k.label, r, h * 0.34f * fs, fg)
         }
     }
 
@@ -572,17 +572,24 @@ class KeyboardView(context: Context) : View(context) {
         canvas.drawText(text, cx, cy - (fm.ascent + fm.descent) / 2f, textPaint)
     }
 
-    /** Draws a key label centered on its letter height (x-height for lowercase, like Gboard). */
-    private fun drawLabel(canvas: Canvas, text: String, cx: Float, cy: Float, size: Float, color: Int) {
+    /** [size], or less if [text] would be wider than [room]. */
+    private fun fittingSize(text: String, size: Float, room: Float): Float {
+        textPaint.textSize = size
+        return size * min(1f, room / textPaint.measureText(text))
+    }
+
+    /** Draws a key label centered on its letter height (x-height for lowercase, like Gboard). Words like ".com" shrink to fit [key]. */
+    private fun drawLabel(canvas: Canvas, text: String, key: RectF, maxSize: Float, color: Int) {
+        val size = if (text.length > 1) fittingSize(text, maxSize, key.width() * 0.8f) else maxSize
         val ref = when {
             text.any { it in '\u0590'..'\u05FF' } -> hebrewHeight
-            text.none { it.isLetterOrDigit() } -> return drawText(canvas, text, cx, cy, size, color)
+            text.none { it.isLetterOrDigit() } -> return drawText(canvas, text, key.centerX(), key.centerY(), size, color)
             text.any { it.isUpperCase() || it.isDigit() } -> capHeight
             else -> xHeight
         }
         textPaint.textSize = size
         textPaint.color = color
-        canvas.drawText(text, cx, cy + ref * size / 2f, textPaint)
+        canvas.drawText(text, key.centerX(), key.centerY() + ref * size / 2f, textPaint)
     }
 
     /** Period and comma sit low in the key, on the text baseline, like Gboard. */
@@ -631,7 +638,7 @@ class KeyboardView(context: Context) : View(context) {
             canvas.drawRoundRect(RectF(r.left, r.top + dp(2f), r.right, r.bottom), rad, rad, fillPaint)
             fillPaint.color = popupColor()
             canvas.drawRoundRect(RectF(r.left, r.top, r.right, r.bottom - dp(2f)), rad, rad, fillPaint)
-            textPaint.textSize = height * 0.5f * t.fontScale
+            textPaint.textSize = fittingSize(label, height * 0.5f * t.fontScale, width - dp(8f))
             textPaint.color = t.textColor
             val fm = textPaint.fontMetrics
             canvas.drawText(label, width / 2f, (height - dp(2f)) / 2f - (fm.ascent + fm.descent) / 2f, textPaint)
@@ -662,6 +669,7 @@ class KeyboardView(context: Context) : View(context) {
             canvas.drawRoundRect(RectF(0f, dp(2f), width.toFloat(), height.toFloat()), rad, rad, fillPaint)
             fillPaint.color = popupColor()
             canvas.drawRoundRect(RectF(0f, 0f, width.toFloat(), height - dp(2f)), rad, rad, fillPaint)
+            val size = items.minOf { fittingSize(it, cellH * 0.45f * t.fontScale, cellW - dp(8f)) }
             for (row in 0 until rows) for (col in 0 until cols) {
                 val i = itemAt(row, col)
                 if (i < 0) continue
@@ -674,7 +682,7 @@ class KeyboardView(context: Context) : View(context) {
                     canvas.drawRoundRect(cell, rad * 0.7f, rad * 0.7f, fillPaint)
                     fg = t.accentTextColor
                 }
-                drawText(canvas, items[i], cell.centerX(), cell.centerY(), cellH * 0.45f * t.fontScale, fg)
+                drawText(canvas, items[i], cell.centerX(), cell.centerY(), size, fg)
             }
         }
     }

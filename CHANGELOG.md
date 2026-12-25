@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.33.1
+
+- Fixed the `.com` key in email boxes. Its text now fits the key, and so do its preview and the choices you get by holding it.
+
 ## 1.33.0
 
 - Added Backup & restore to the home screen. It saves your settings, themes, background photos, My words, learned words and OpenAI key in one `.yboard` file, and brings them back on the same phone or a new one.
