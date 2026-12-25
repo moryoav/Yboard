@@ -33,13 +33,13 @@ class LocalPredictionTest {
         assertEquals("tom", input.prefix)
         assertTrue(input.context.length > 300)
     }
-    @Test fun retainsPreviousSentenceAndCurrentSentenceInBothLanguages() {
-        val text = "Discard this. Keep this sentence! Current unfinished wor"
+    @Test fun earlierSentencesOfAMessageAreReadInBothLanguages() {
+        val text = "First this. Then this sentence! Current unfinished wor"
         val input = SentenceContext.capture(text, text.length)
-        assertEquals("Keep this sentence! Current unfinished ", input.context)
+        assertEquals("First this. Then this sentence! Current unfinished ", input.context)
         assertEquals("wor", input.prefix)
         val hebrew = "משפט ישן. אני בדרך הביתה. נתראה מחר בב"
-        assertEquals("אני בדרך הביתה. נתראה מחר ", SentenceContext.capture(hebrew, hebrew.length).context)
+        assertEquals("משפט ישן. אני בדרך הביתה. נתראה מחר ", SentenceContext.capture(hebrew, hebrew.length).context)
         assertEquals("בב", SentenceContext.capture(hebrew, hebrew.length).prefix)
     }
     @Test fun onlyCompatiblePrefixUpdatesShareAWordAnchor() {

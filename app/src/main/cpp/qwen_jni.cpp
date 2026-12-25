@@ -19,6 +19,7 @@ std::once_flag initialized;
 constexpr int BEAM = 4;
 constexpr int MAX_CANDIDATES = 32;
 constexpr std::array<char, 2> PREDICTION_MARKS{',', '.'};
+struct Cancelled : std::runtime_error { Cancelled() : std::runtime_error("Prediction cancelled") {} };
 
 // JNI modified UTF-8 is not UTF-8: convert surrogate pairs before passing editor text to the model.
 std::string utf8(JNIEnv * env, jstring value) {
@@ -154,7 +155,7 @@ struct Engine {
     }
     ~Engine() { if (context) llama_free(context); }
     static bool abort(void * data) { auto * self = static_cast<Engine *>(data); return generation.load() != self->expected; }
-    void check() const { if (generation.load() != expected) throw std::runtime_error("Prediction cancelled"); }
+    void check() const { if (generation.load() != expected) throw Cancelled(); }
     void reset() { cached.clear(); root_logits.clear(); if (context) llama_memory_clear(llama_get_memory(context), true); }
     void branches_clear() { if (context) for (int i = 1; i <= MAX_CANDIDATES; ++i) llama_memory_seq_rm(llama_get_memory(context), i, -1, -1); }
 
@@ -168,7 +169,7 @@ struct Engine {
         return tokens;
     }
     void ensure_capacity(int required) {
-        if (required > 32768) throw std::runtime_error("The full sentence exceeds the context limit");
+        if (required > 32768) throw std::runtime_error("The text exceeds the context limit");
         if (context && capacity >= required) return;
         int size = 2048;
         while (size < required) size *= 2;
@@ -178,7 +179,7 @@ struct Engine {
         auto params = llama_context_default_params();
         params.n_ctx = size;
         params.n_batch = 256;
-        params.n_ubatch = 128;
+        params.n_ubatch = 64; // A cancelled request loses at most this much reading.
         params.n_seq_max = MAX_CANDIDATES + 1;
         params.n_outputs_max = MAX_CANDIDATES + 1;
         params.n_outputs_max_per_seq = 1;
@@ -197,7 +198,9 @@ struct Engine {
     }
     void decode(llama_batch batch) {
         check();
-        if (llama_decode(context, batch) != 0) { reset(); check(); throw std::runtime_error("The model could not evaluate this sentence"); }
+        const int result = llama_decode(context, batch);
+        if (result == 2) check(); // Cancelled: what was read before stays usable.
+        if (result != 0) { reset(); check(); throw std::runtime_error("The model could not evaluate this sentence"); }
         check();
     }
     void prepare(std::string text, int64_t ticket) {
@@ -216,6 +219,7 @@ struct Engine {
         // Re-evaluate the last common token to obtain its logits after rewinding.
         common = common > 0 ? common - 1 : 0;
         if (!llama_memory_seq_rm(llama_get_memory(context), 0, common, -1)) { reset(); common = 0; }
+        cached.resize(common); root_logits.clear();
         for (size_t offset = common; offset < tokens.size();) {
             const int count = std::min<size_t>(256, tokens.size() - offset);
             auto batch = llama_batch_init(count, 0, 1);
@@ -225,7 +229,12 @@ struct Engine {
                 batch.n_seq_id[i] = 1; batch.seq_id[i][0] = 0;
                 batch.logits[i] = offset + i + 1 == tokens.size();
             }
-            try { decode(batch); } catch (...) { llama_batch_free(batch); throw; }
+            try { decode(batch); } catch (...) {
+                llama_batch_free(batch);
+                // The next request goes on from here instead of reading the text again.
+                cached.assign(tokens.begin(), tokens.begin() + llama_memory_seq_pos_max(llama_get_memory(context), 0) + 1);
+                throw;
+            }
             llama_batch_free(batch);
             offset += count;
         }
@@ -256,12 +265,21 @@ struct Engine {
             }
         }
         std::unordered_map<std::string, std::pair<std::string, double>> completed;
+        // A longer branch only gets less likely, so one below the last word of a full list cannot reach it.
+        const auto last_place = [&] {
+            if (completed.size() < limit) return -std::numeric_limits<double>::infinity();
+            std::vector<double> scores;
+            for (const auto & item : completed) scores.push_back(item.second.second);
+            std::nth_element(scores.begin(), scores.begin() + limit - 1, scores.end(), std::greater<double>());
+            return scores[limit - 1];
+        };
         std::vector<Node> live{{"", 0.0, 0, 0, 0}};
         std::vector<std::vector<float>> logits{root_logits};
         for (int depth = 0; depth < 6 && !live.empty(); ++depth) {
             check();
             // Score more distinct starts for the strip. Keep deeper word extensions bounded.
             const size_t beam = depth == 0 ? first_beam : BEAM;
+            const double worst = last_place();
             std::vector<Node> next;
             for (size_t index = 0; index < live.size(); ++index) {
                 const Node & node = live[index];
@@ -277,9 +295,9 @@ struct Engine {
                 // Keep only the highest-probability valid extensions, not dictionary completions.
                 std::vector<Node> options;
                 for (int token = 0; token < vocabulary; ++token) {
-                    if (pieces[token].empty() || llama_vocab_is_eog(vocab, token)) continue;
                     const double score = node.score + distribution[token] - total;
-                    if (options.size() >= beam && score <= options.back().score) continue;
+                    if (score < worst || (options.size() >= beam && score <= options.back().score)) continue;
+                    if (pieces[token].empty() || llama_vocab_is_eog(vocab, token)) continue;
                     const auto raw = node.raw + pieces[token];
                     const auto candidate = word_from(raw, need_space);
                     if (!candidate.valid || (candidate.text.empty() && depth > 0)) continue;
@@ -299,6 +317,8 @@ struct Engine {
             }
             std::sort(next.begin(), next.end(), [](const Node & a, const Node & b) { return a.score > b.score; });
             if (next.size() > beam) next.resize(beam);
+            const double last = last_place();
+            while (!next.empty() && next.back().score < last) next.pop_back();
             if (next.empty()) break;
             const int first_seq = depth % 2 == 0 ? 1 : first_beam + 1;
             auto batch = llama_batch_init(next.size(), 0, 1);
@@ -319,12 +339,6 @@ struct Engine {
             }
             llama_batch_free(batch);
             live = std::move(next);
-            if (completed.size() >= limit) {
-                std::vector<double> scores;
-                for (const auto & item : completed) scores.push_back(item.second.second);
-                std::sort(scores.begin(), scores.end(), std::greater<double>());
-                if (live.front().score < scores[limit - 1]) break;
-            }
         }
         branches_clear(); check();
         std::vector<std::pair<std::string, double>> ranked;
@@ -389,6 +403,11 @@ struct Engine {
 
 void fail(JNIEnv * env, const std::exception & error) { env->ThrowNew(env->FindClass("java/lang/IllegalStateException"), error.what()); }
 Engine * engine(jlong handle) { if (!handle) throw std::runtime_error("The model is not loaded"); return reinterpret_cast<Engine *>(handle); }
+// After a cancelled request the engine keeps what it has read, so the next one can go on from there.
+void fail(JNIEnv * env, jlong handle, const std::exception & error) {
+    if (handle && !dynamic_cast<const Cancelled *>(&error)) engine(handle)->reset();
+    fail(env, error);
+}
 }
 
 extern "C" JNIEXPORT jlong JNICALL Java_com_yboard_keyboard_local_QwenNative_load(JNIEnv * env, jobject, jstring path, jint threads) {
@@ -400,7 +419,7 @@ extern "C" JNIEXPORT void JNICALL Java_com_yboard_keyboard_local_QwenNative_clos
 extern "C" JNIEXPORT jlong JNICALL Java_com_yboard_keyboard_local_QwenNative_cancel(JNIEnv *, jobject) { return ++generation; }
 extern "C" JNIEXPORT void JNICALL Java_com_yboard_keyboard_local_QwenNative_clear(JNIEnv *, jobject, jlong handle) { if (handle) reinterpret_cast<Engine *>(handle)->reset(); }
 extern "C" JNIEXPORT void JNICALL Java_com_yboard_keyboard_local_QwenNative_prepare(JNIEnv * env, jobject, jlong handle, jstring text, jlong ticket) {
-    try { engine(handle)->prepare(utf8(env, text), ticket); } catch (const std::exception & error) { if (handle) engine(handle)->reset(); fail(env, error); }
+    try { engine(handle)->prepare(utf8(env, text), ticket); } catch (const std::exception & error) { fail(env, handle, error); }
 }
 extern "C" JNIEXPORT jobjectArray JNICALL Java_com_yboard_keyboard_local_QwenNative_predict(JNIEnv * env, jobject, jlong handle, jstring text, jstring prefix, jlong ticket, jdoubleArray scores, jdoubleArray punctuation) {
     try {
@@ -423,7 +442,7 @@ extern "C" JNIEXPORT jobjectArray JNICALL Java_com_yboard_keyboard_local_QwenNat
         if (!words.empty()) env->SetDoubleArrayRegion(scores, 0, words.size(), probabilities.data());
         if (punctuation) env->SetDoubleArrayRegion(punctuation, 0, mark_scores.size(), mark_scores.data());
         return result;
-    } catch (const std::exception & error) { if (handle) engine(handle)->reset(); fail(env, error); return nullptr; }
+    } catch (const std::exception & error) { fail(env, handle, error); return nullptr; }
 }
 extern "C" JNIEXPORT jdoubleArray JNICALL Java_com_yboard_keyboard_local_QwenNative_score(JNIEnv * env, jobject, jlong handle, jstring text, jobjectArray candidates, jlong ticket, jlongArray timings) {
     try {
@@ -434,5 +453,5 @@ extern "C" JNIEXPORT jdoubleArray JNICALL Java_com_yboard_keyboard_local_QwenNat
         auto scores = engine(handle)->score(utf8(env, text), words, ticket, measure ? times : nullptr);
         if (measure) env->SetLongArrayRegion(timings, 0, 2, times);
         auto result = env->NewDoubleArray(scores.size()); env->SetDoubleArrayRegion(result, 0, scores.size(), scores.data()); return result;
-    } catch (const std::exception & error) { if (handle) engine(handle)->reset(); fail(env, error); return nullptr; }
+    } catch (const std::exception & error) { fail(env, handle, error); return nullptr; }
 }

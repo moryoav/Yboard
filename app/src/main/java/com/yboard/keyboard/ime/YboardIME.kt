@@ -727,11 +727,7 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
     private fun localInput(): SentenceContext.Input? {
         if (selStart != selEnd || selEnd < 0) return null
         val before = suggestionText ?: currentInputConnection?.getTextBeforeCursor(SentenceContext.READ_LIMIT, 0)?.toString() ?: return null
-        val input = SentenceContext.capture(before, selEnd)
-        // Never silently turn a sentence longer than the editor read limit into a short tail.
-        if (before.length >= SentenceContext.READ_LIMIT && selEnd > before.length && input.context.length >= before.length - input.prefix.length)
-            return null
-        return input
+        return SentenceContext.capture(before, selEnd)
     }
 
     private fun showModelNote(text: String) {
@@ -935,15 +931,7 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
         lastSwipe = null
         if (insideWord) { cancelAiPredictions(); clearStrip(); return }
         val input = localInput()
-        if (input == null) {
-            cancelAiPredictions()
-            val before = suggestionText.orEmpty()
-            if (before.isBlank() || selEnd < 0) { clearStrip(); return }
-            val prefix = PredictionContext.prefix(before)
-            if (!renderTypingSuggestions(prefix, before)) showModelNote("Sentence too long")
-            return
-        }
-        if (input.context.isBlank() && input.prefix.isEmpty()) { cancelAiPredictions(); clearStrip(); return }
+        if (input == null || input.context.isBlank() && input.prefix.isEmpty()) { cancelAiPredictions(); clearStrip(); return }
         if (input.prefix.isEmpty() && !settings.nextWords) { cancelAiPredictions(); clearStrip(); return }
         if (qwenInput?.sameWord(input) == false) { qwenInput = null; qwenResult = null }
         if (!renderLocal(input)) {
@@ -1299,7 +1287,7 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
         val connection = currentInputConnection ?: return
         val target = glideTarget(connection) ?: return
         val before = if (isStandalonePronoun(target)) target.before.dropLast(1) + "I" else target.before
-        val context = swipeContext(before, target.cursor ?: selEnd) ?: return
+        val context = swipeContext(before, target.cursor ?: selEnd)
         resetPredictionRequests()
         preparedSwipe = PreparedSwipe(connection, target, LocalQwen.prepare(context))
     }
@@ -1551,13 +1539,9 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
         wordLearning.confirm(target.start, word, 2, target.editor.before.dropLast(target.span.left))
     }
 
-    private fun swipeContext(before: String, cursor: Int): String? {
-        val input = SentenceContext.capture(before, cursor)
-        if (before.length >= SentenceContext.READ_LIMIT && cursor > before.length &&
-            input.context.length >= before.length - input.prefix.length) return null
-        return if (before.lastOrNull()?.isWhitespace() == false)
-            SentenceContext.capture("$before ", cursor + 1).context else input.context
-    }
+    private fun swipeContext(before: String, cursor: Int): String =
+        if (before.lastOrNull()?.isWhitespace() == false) SentenceContext.capture("$before ", cursor + 1).context
+        else SentenceContext.capture(before, cursor).context
 
     private fun recognizeNextSwipe(preparation: PreparedSwipe? = null) {
         val swipe = pendingSwipes.first()
@@ -1572,11 +1556,6 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
         val capitalizeBefore = isStandalonePronoun(target)
         val before = if (capitalizeBefore) target.before.dropLast(1) + "I" else target.before
         val context = swipeContext(before, target.cursor ?: selEnd)
-        if (context == null) {
-            cancelAiPredictions()
-            showModelNote("Sentence too long")
-            return
-        }
         val preparedTicket = preparation?.takeIf { it.connection === connection && it.target == target }?.ticket
         val round = localRound
         val casing = shift

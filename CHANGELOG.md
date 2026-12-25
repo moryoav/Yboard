@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.31.0
+
+- Changed the text the local model reads from the last two sentences to your whole message. In a very long text it reads the last part.
+- Reduced the work for each suggestion by a quarter to a third. The suggestions stay the same.
+- Fixed the model reading the same text again when you type on before the suggestions arrive.
+
 ## 1.30.0
 
 - Added your own words and habits to swipe recognition. A word you typed once can be swiped.

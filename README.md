@@ -37,8 +37,8 @@ A clean, customizable Android keyboard for English and Hebrew, styled after Gboa
 - Dictionaries: Google's open-source Android keyboard (AOSP LatinIME) word lists, English +
   Hebrew, 60k words each, Apache-2.0 (`assets/dict/`, notices in `assets/licenses/`).
 - Swipe typing works in ordinary text editors even when an app requests no suggestions. Password and numeric fields retain their specialized behavior.
-- Swipe geometry supplies plausible words, then the local model ranks them using the full sentence. Your own words and habits count too, general word frequencies do not. A rejected swipe guess is not learned as an accepted word.
-- Tap a suggestion while typing to accept it and insert a space. The local model supplies next-word predictions and prefix completions using the full current sentence and one preceding sentence.
+- Swipe geometry supplies plausible words, then the local model ranks them using the whole message. Your own words and habits count too, general word frequencies do not. A rejected swipe guess is not learned as an accepted word.
+- Tap a suggestion while typing to accept it and insert a space. The local model supplies next-word predictions and prefix completions using the whole message.
 - Tap inside an earlier word in an editable draft to see replacements. Yboard replaces just that word when you pick a suggestion.
 - A resident model and reusable sentence context reduce repeated work while typing. See [prediction behavior, model provenance and validation](docs/predictions.md).
 - Choose a model and reasoning level for each cloud text feature in AI models. Load available model IDs from your OpenAI account.

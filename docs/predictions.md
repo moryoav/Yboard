@@ -52,19 +52,21 @@ learned from.
 
 ## Context and latency
 
-The model receives the full current sentence and one preceding completed sentence,
-plus the unfinished word as a completion constraint. A brief message cue keeps short fragments in a natural-text context rather than code completion. InputConnection reads up to
-32,768 UTF-16 characters. If this would cut a sentence, Yboard reports the limit
-instead of silently using a short tail. The native context grows to 32,768 tokens
-when needed. Very long sentences cost more time and memory.
+The model receives the whole message before the cursor, plus the unfinished word as a
+completion constraint. A brief message cue keeps short fragments in a natural-text context
+rather than code completion. In a text of more than 2,000 characters it reads about the
+last 1,000 to 2,000, from the start of a sentence. That start stays in place while you type
+and moves once for every 1,000 characters, so the model usually reads only the new words.
 
-The model stays resident, reuses sentence token evaluation and computes candidates
-on one dedicated worker. New incompatible edits cancel old work. Compatible prefix
-updates can reuse an in-flight result. Model suggestions match the current prefix
-and use established spellings where available. Unrecognized mixed-case suggestions
-need support from the typed capitalization. Word scores include a word-boundary
-probability to distinguish complete words from partial tokens. Suggestions remain stable
-while the strip is pressed. Cold model loading is slower than warm inference.
+The model stays resident, reuses sentence token evaluation and computes candidates on
+one dedicated worker. It stops following a word as soon as it is less likely than the
+last one it would show. New incompatible edits cancel old work and go on from the text
+it has already read. Compatible prefix updates can reuse an in-flight result. Model
+suggestions match the current prefix and use established spellings where available.
+Unrecognized mixed-case suggestions need support from the typed capitalization. Word
+scores include a word-boundary probability to distinguish complete words from partial
+tokens. Suggestions remain stable while the strip is pressed. Cold model loading is
+slower than warm inference.
 
 After a completed word, the model returns up to six word candidates and scores a
 comma and a period. The strip fits the strongest suggestions into the available
@@ -102,14 +104,14 @@ The app downloads Gemma directly from the pinned ggml-org revision on Hugging Fa
 
 ## Validation
 
-`LocalPredictionTest` checks full sentence preservation, Hebrew/English boundaries,
+`SentenceContextTest` and `LocalPredictionTest` check which part of a text is read, Hebrew/English boundaries,
 absolute cursor anchors, frequency-independent geometry and model/shape ranking.
 `qwen_core` instrumentation runs actual local English/Hebrew completion, ambiguous
 swipe word scoring and cancellation. `qwen_download` checks the public download, pause,
 resume and verification, and the switch from a Qwen model left by an earlier version.
 `prediction_ime` drives the real service in a
 separate synthetic editor to check completion, consecutive suggestion acceptance,
-literal typing, full context, glide ranking, learned words, cancellation and
+literal typing, whole messages, glide ranking, learned words, cancellation and
 private/password fields.
 `spelling_ime` checks corrections during typing and when revisiting a word in the draft.
 These fixtures do not establish broad language accuracy. Phone latency must be measured

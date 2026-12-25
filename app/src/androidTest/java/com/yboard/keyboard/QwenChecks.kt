@@ -143,9 +143,23 @@ internal object QwenChecks {
         check(cancelled.await(10, TimeUnit.SECONDS))
         check(stale?.exceptionOrNull() is java.util.concurrent.CancellationException)
         check(rank("I will be", candidates).contentEquals(values)) { "Reloading the model changed its scores" }
+        report.put(checkReadingGoesOn())
         val hebrew = rank("אני רוצה לשתות", listOf("מים", "שמים"))
         check(hebrew.all { it.isFinite() } && hebrew[0] > hebrew[1]) { "Hebrew sentence did not prefer water" }
         return JSONObject().put("model", model.label).put("checks", report).toString()
+    }
+
+    /** Every new word cancels the request before it. A long message still has to be read to the end that way. */
+    private fun checkReadingGoesOn(): JSONObject {
+        val message = "The train leaves at nine and we should be at the station early. ".repeat(28) + "See you"
+        LocalQwen.clearContext()
+        val whole = LocalQwen.predictBlocking(message)
+        LocalQwen.clearContext()
+        repeat(6) { LocalQwen.prepare(message); Thread.sleep(whole.elapsedMs / 4) }
+        val rest = LocalQwen.predictBlocking(message)
+        check(rest.words == whole.words) { "Cancelled requests changed the suggestions: ${whole.words} and ${rest.words}" }
+        check(rest.elapsedMs < whole.elapsedMs / 2) { "Cancelled requests lost what was read: ${whole.elapsedMs} and ${rest.elapsedMs} ms" }
+        return JSONObject().put("longMessage", message.length).put("ms", whole.elapsedMs).put("msAfterCancelledRequests", rest.elapsedMs)
     }
 
     fun benchmark(instrumentation: Instrumentation): String {

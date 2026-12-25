@@ -363,12 +363,14 @@ internal class PredictionImeChecks(private val instrumentation: Instrumentation)
             launch("teh")
             onMain { ime.onKey(KeyDef(KeyType.SPACE, " ")) }
             await("literal typing") { text() == "teh " }
-            val longSentence = "I remember " + "the conversation about our plans ".repeat(20)
-            launch(longSentence + "tom")
-            onMain {
-                val input = YboardIME::class.java.getDeclaredMethod("localInput").apply { isAccessible = true }.invoke(ime) as SentenceContext.Input
-                check(input.context == longSentence) { "Full sentence was truncated" }
-            }
+            fun modelText() = (YboardIME::class.java.getDeclaredMethod("localInput").apply { isAccessible = true }.invoke(ime) as SentenceContext.Input).context
+            val message = "The tickets are here! " + "I remember the conversation about our plans. ".repeat(20)
+            launch(message + "See you tom")
+            onMain { check(modelText() == message + "See you ") { "The message was cut" } }
+            await("prefix completion in a long message") { slots().contains("tomorrow") }
+            launch(message.repeat(9) + "See you tom")
+            onMain { check(modelText().length in 700..2000 && modelText().endsWith("our plans. See you ")) { "Unexpected part: ${modelText().length}" } }
+            await("prefix completion after more than 8,000 characters") { slots().contains("tomorrow") }
             launch("I will be ")
             val centers = "qwertyuiop".mapIndexed { i, c -> c to Pt(i * 100f, 0f) }.toMap() +
                 "asdfghjkl".mapIndexed { i, c -> c to Pt((i + .5f) * 100, 140f) }.toMap() +
@@ -448,7 +450,7 @@ internal class PredictionImeChecks(private val instrumentation: Instrumentation)
             checkPersonalWords()
             checkPersonalSwipes()
             launch("Finished ")
-            report.put("passed", "prefix completion, consecutive taps, punctuation after suggestions, literal spaces at a moved cursor, full sentence, model-ranked swipes, ordered glide queue, cursor and tap cancellation, spacing after completed glides, standalone I, address bar glide, private/password guards, clipped where glide, word-end glide alternatives, edge completion capitalization, next words after a space, learned words that are offered, saved, switched off and forgotten, a word typed once that can be swiped, and a finger map that learns only from kept swipes")
+            report.put("passed", "prefix completion, consecutive taps, punctuation after suggestions, literal spaces at a moved cursor, whole message, last part of a long text, model-ranked swipes, ordered glide queue, cursor and tap cancellation, spacing after completed glides, standalone I, address bar glide, private/password guards, clipped where glide, word-end glide alternatives, edge completion capitalization, next words after a space, learned words that are offered, saved, switched off and forgotten, a word typed once that can be swiped, and a finger map that learns only from kept swipes")
             return report.toString()
         } finally { onMain { Prefs.update { saved } } }
     }
