@@ -1,7 +1,3 @@
-import { draftSync, DRAFT_SYNC_ROOT } from "./draft-sync.mjs";
-import { personalModel } from "./personal-model.mjs";
-import { androidAssociation, returnToAndroid } from "./personal-sign-in.mjs";
-
 const RELEASES_URL = "https://github.com/moryoav/Yboard/releases";
 
 async function latestApkUrl() {
@@ -25,22 +21,8 @@ async function latestApkUrl() {
 }
 
 export default {
-    async fetch(request, env, context) {
-        const url = new URL(request.url);
-        const { hostname, pathname } = url;
-        if (hostname === "yboard-model.yoavmor.com") {
-            if (pathname.startsWith(DRAFT_SYNC_ROOT)) return draftSync(request, url, env, context?.access, true);
-            return pathname.startsWith("/personal-model/v1/")
-                ? personalModel(request, env, pathname, { emailOnly: true, access: context?.access })
-                : new Response(null, { status: 404 });
-        }
-        if (hostname !== "yboard.yoavmor.com") return new Response(null, { status: 404 });
-        if (pathname.startsWith(DRAFT_SYNC_ROOT)) return draftSync(request, url, env);
-        if (pathname.startsWith("/personal-model/v1/")) {
-            return personalModel(request, env, pathname);
-        }
-        if (pathname === "/.well-known/assetlinks.json" && request.method === "GET") return androidAssociation();
-        if (pathname === "/personal-gemma/authorized" && request.method === "GET") return returnToAndroid(url);
+    async fetch(request) {
+        const { pathname } = new URL(request.url);
         if (pathname !== "/" && pathname !== "/Yboard.apk") {
             return new Response(null, { status: 404 });
         }
