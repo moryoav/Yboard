@@ -10,6 +10,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.unit.dp
 import com.yboard.keyboard.local.LocalQwen
 import com.yboard.keyboard.local.QwenModel
@@ -32,7 +33,7 @@ fun LocalPredictionSection() {
         }
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f).padding(start = 20.dp, end = 8.dp, top = 10.dp, bottom = 10.dp)) {
-                Text(variant.label, style = MaterialTheme.typography.titleMedium)
+                Text(variant.label, style = MaterialTheme.typography.titleMedium.copy(lineBreak = LineBreak.Heading))
                 Text(
                     when {
                         model.removing -> "Removing…"
@@ -85,7 +86,7 @@ fun LocalPredictionSection() {
     if (confirmRemoval) {
         AlertDialog(
             onDismissRequest = { confirmRemoval = false },
-            title = { Text("Remove ${variant.label}?") },
+            title = { Text("Remove Gemma?") },
             text = { Text("This frees about ${variant.megabytes}. Download it again to resume completions, next-word predictions, and glide typing.") },
             confirmButton = {
                 TextButton(
