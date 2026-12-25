@@ -8,6 +8,7 @@ import android.app.job.JobScheduler
 import android.content.Context
 import android.content.ContextWrapper
 import android.os.SystemClock
+import android.provider.Settings
 import com.yboard.keyboard.update.AppUpdater
 import com.yboard.keyboard.update.UpdateCheckJob
 import com.yboard.keyboard.update.UpdateNotifications
@@ -43,11 +44,16 @@ internal class UpdateNotificationChecks(private val instrumentation: Instrumenta
         when (scenario) {
             "denied" -> {
                 check(!UpdateNotifications.canNotify(context))
+                // The switch for the whole app is off. With a channel, Android's page would only switch that channel.
+                val settings = UpdateNotifications.settingsIntent(context)
+                check(settings.action == Settings.ACTION_APP_NOTIFICATION_SETTINGS && !settings.hasExtra(Settings.EXTRA_CHANNEL_ID))
                 show(release)
                 check(posted() == null && preferences.getLong(UpdateNotifications.LAST_VERSION, 0) == 0L)
             }
             "post" -> {
                 check(UpdateNotifications.canNotify(context))
+                val settings = UpdateNotifications.settingsIntent(context)
+                check(settings.getStringExtra(Settings.EXTRA_CHANNEL_ID) == UpdateNotifications.CHANNEL_ID)
                 show(release.copy(versionCode = version))
                 check(posted() == null)
                 show(release)

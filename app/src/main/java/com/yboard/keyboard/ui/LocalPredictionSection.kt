@@ -26,8 +26,7 @@ fun LocalPredictionSection() {
     val sizeMb = (variant.size + 500_000) / 1_000_000
     val model = catalog.gemma
     val engineStatus = engine.takeIf { model.ready && it.model == variant }
-    val progress = (model.bytes.toFloat() / variant.size).coerceIn(0f, 1f)
-    val percent = (progress * 100).toInt()
+    val percent = model.percent
     Section("Local predictions", searchable = true) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp)) {
             Text("This model powers completions, next-word predictions, and swipe typing offline.", style = MaterialTheme.typography.bodyMedium)
@@ -67,7 +66,7 @@ fun LocalPredictionSection() {
                     Text("${it.label} stays in use until Gemma is downloaded. Yboard then removes it.", style = MaterialTheme.typography.bodyMedium)
                 }
                 if (model.downloading) {
-                    LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
+                    LinearProgressIndicator(progress = { percent / 100f }, modifier = Modifier.fillMaxWidth())
                 }
                 error?.let {
                     Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)

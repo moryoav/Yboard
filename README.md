@@ -4,9 +4,10 @@ A clean, customizable Android keyboard for English and Hebrew, styled after Gboa
 
 **Install:** [download the Yboard APK](https://yboard.yoavmor.com/Yboard.apk), open it, allow installation when Android asks, then open Yboard and follow the setup steps. To send the same link to someone, open Yboard → About → Share Yboard.
 
-**Updates:** open Yboard → About → Check for updates. When a newer release is available, tap Download and install. Android asks you to allow updates from Yboard the first time and confirm each installation. Settings, learned words and the saved OpenAI key are retained. Wireless debugging is not needed.
+**Updates:** open Yboard → About → Check for updates. When a newer release is available, tap Download and install. Android asks you to allow updates from Yboard the first time, unless you did so during setup, and to confirm each installation. Settings, learned words and the saved OpenAI key are retained. Wireless debugging is not needed.
 
 ## What's in it
+- Guided setup on a new phone: turn on Yboard, make it your keyboard and download Gemma, then optionally allow the microphone, notifications and updates. **Setup guide** on the home screen opens it again.
 - English (QWERTY) and Hebrew layouts, symbols, number pad; 🌐 switches language
 - Looks like Gboard: the default dark theme uses Gboard's measured colors (#1E1E1E / #393939 / #444444),
   key sizes, letter size and icon sizes; Hebrew uses Gboard's layout (' - ק ר א ט ו ן ם פ, backspace
@@ -21,7 +22,7 @@ A clean, customizable Android keyboard for English and Hebrew, styled after Gboa
 - Long-press: accents (é ñ…), numbers, punctuation; comma → emoji
 - Space-bar slide moves the cursor, vibration & sound with strength/volume
 - Quiet hours: under Sound & vibration, set a daily start and end time and pause key sounds, vibration, or both. Overnight schedules are supported; matching times mean all day. Usual settings resume afterward.
-- Typing predictions and swipe ranking use Gemma 3 270M on the phone. Download it under **AI models → Local predictions**. Voice typing, name spellings and emoji sprinkle use your OpenAI key.
+- Typing predictions and swipe ranking use Gemma 3 270M on the phone. The setup downloads it, or **AI models → Local predictions** at any time. Voice typing, name spellings and emoji sprinkle use your OpenAI key.
 - Font: Google Sans (what Gboard uses), bundled under the SIL Open Font License, trimmed to
   Latin + Hebrew (`res/font/`, license in `assets/licenses/`)
 - Registers as ONE keyboard (no Android subtypes); 🌐 only flips English/Hebrew and never

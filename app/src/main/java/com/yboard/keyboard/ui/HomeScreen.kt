@@ -1,14 +1,10 @@
 package com.yboard.keyboard.ui
 
-import android.content.Context
 import android.content.Intent
 import android.provider.Settings
 import android.view.ViewTreeObserver
-import android.view.inputmethod.InputMethodManager
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -18,22 +14,21 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -41,39 +36,13 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.yboard.keyboard.R
+import com.yboard.keyboard.local.QwenModel
 import com.yboard.keyboard.settings.YboardSettings
-
-private fun isYboardEnabled(ctx: Context): Boolean = try {
-    val imm = ctx.getSystemService(InputMethodManager::class.java)
-    imm?.enabledInputMethodList?.any { it.packageName == ctx.packageName } == true
-} catch (e: Exception) {
-    false
-}
-
-/** Names of other keyboard apps that are turned on (e.g. Gboard). */
-private fun otherKeyboards(ctx: Context): List<String> = try {
-    val imm = ctx.getSystemService(InputMethodManager::class.java)
-    imm?.enabledInputMethodList
-        ?.filter { it.packageName != ctx.packageName }
-        ?.map { it.loadLabel(ctx.packageManager).toString() }
-        ?: emptyList()
-} catch (e: Exception) {
-    emptyList()
-}
-
-private fun isYboardSelected(ctx: Context): Boolean = try {
-    val id = Settings.Secure.getString(ctx.contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD)
-    id != null && id.startsWith(ctx.packageName + "/")
-} catch (e: Exception) {
-    false
-}
 
 @Composable
 fun HomeScreen(
@@ -82,17 +51,16 @@ fun HomeScreen(
     onSearchPick: (SettingEntry) -> Unit = { onOpen(it.screen) },
 ) {
     val context = LocalContext.current
-    var enabled by remember { mutableStateOf(isYboardEnabled(context)) }
-    var selected by remember { mutableStateOf(isYboardSelected(context)) }
-    var others by remember { mutableStateOf(otherKeyboards(context)) }
+    val catalog by QwenModel.state.collectAsState()
+    var setup by remember { mutableStateOf(Setup.keyboard(context)) }
+    var others by remember { mutableStateOf(Setup.otherKeyboards(context)) }
     // Re-check setup whenever the user comes back (from system settings or the picker).
     val view = LocalView.current
     DisposableEffect(view) {
         val listener = ViewTreeObserver.OnWindowFocusChangeListener { focused ->
             if (focused) {
-                enabled = isYboardEnabled(context)
-                selected = isYboardSelected(context)
-                others = otherKeyboards(context)
+                setup = Setup.keyboard(context)
+                others = Setup.otherKeyboards(context)
             }
         }
         view.viewTreeObserver.addOnWindowFocusChangeListener(listener)
@@ -132,15 +100,8 @@ fun HomeScreen(
             SettingsSearchResults(query, onPick = onSearchPick)
         } else {
 
-        if (!enabled || !selected) {
-            SetupCard(
-                enabled = enabled,
-                selected = selected,
-                onEnable = {
-                    context.startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                },
-                onSelect = { context.getSystemService(InputMethodManager::class.java)?.showInputMethodPicker() },
-            )
+        if (!setup.done(SetupStep.SWITCH) || !catalog[catalog.selected].ready) {
+            FinishSetupCard(setup, catalog.gemma) { onOpen(Screen.SETUP) }
             Spacer(Modifier.height(16.dp))
         } else if (others.isNotEmpty() && !(android.os.Build.VERSION.SDK_INT >= 36 && settings.hideSystemBar)) {
             OnlyYboardCard(others) {
@@ -182,6 +143,8 @@ fun HomeScreen(
             NavRow(R.drawable.ic_tune, "AI models", "Models and reasoning for predictions, voice and editing") { onOpen(Screen.AI_MODELS) }
         }
         Section {
+            NavRow(R.drawable.ic_check_circle, Screen.SETUP.title, "Permissions and the Gemma download") { onOpen(Screen.SETUP) }
+            RowDivider()
             NavRow(R.drawable.ic_info, "About Yboard", "Version, privacy") { onOpen(Screen.ABOUT) }
         }
         }
@@ -190,60 +153,26 @@ fun HomeScreen(
     }
 }
 
+/** Shown until Yboard is the keyboard and has a model to swipe with. */
 @Composable
-private fun SetupCard(
-    enabled: Boolean, selected: Boolean, onEnable: () -> Unit, onSelect: () -> Unit,
-) {
-    Surface(
-        shape = RoundedCornerShape(26.dp),
-        color = MaterialTheme.colorScheme.primaryContainer,
-    ) {
+internal fun FinishSetupCard(setup: SetupState, gemma: QwenModel.State, onOpen: () -> Unit) {
+    val content = MaterialTheme.colorScheme.onPrimaryContainer
+    Surface(shape = RoundedCornerShape(26.dp), color = MaterialTheme.colorScheme.primaryContainer) {
         Column(Modifier.fillMaxWidth().padding(20.dp)) {
+            Text("Finish setting up", style = MaterialTheme.typography.titleLarge, color = content)
+            Spacer(Modifier.height(4.dp))
             Text(
-                "Set up Yboard",
-                style = MaterialTheme.typography.titleLarge,
-                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                when {
+                    !setup.enabled -> "Yboard is still off. Turn it on to type with it."
+                    !setup.selected -> "Another keyboard is in use. Switch to Yboard to type with it."
+                    gemma.downloading -> "Gemma is downloading. Swiping and next-word suggestions work as soon as it's here."
+                    else -> "Gemma is missing. Swiping and next-word suggestions need it."
+                },
+                style = MaterialTheme.typography.bodyMedium, color = content.copy(alpha = 0.8f),
             )
-            Text(
-                "Turn on Yboard and select it as your keyboard.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f),
-            )
-            Spacer(Modifier.height(16.dp))
-            SetupStep(1, "Turn on Yboard", "In your phone's keyboard settings", done = enabled, active = !enabled, button = "Turn on", onClick = onEnable)
-            Spacer(Modifier.height(12.dp))
-            SetupStep(2, "Switch to Yboard", "Make it your keyboard", done = selected, active = enabled && !selected, button = "Switch", onClick = onSelect)
-        }
-    }
-}
-
-@Composable
-private fun SetupStep(
-    number: Int, title: String, subtitle: String,
-    done: Boolean, active: Boolean, button: String, onClick: () -> Unit,
-) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Box(
-            Modifier
-                .size(34.dp)
-                .clip(CircleShape)
-                .background(if (done) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface),
-            contentAlignment = Alignment.Center,
-        ) {
-            if (done) {
-                Icon(painterResource(R.drawable.ic_done), null, tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(20.dp))
-            } else {
-                Text("$number", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
-            }
-        }
-        Spacer(Modifier.width(14.dp))
-        Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onPrimaryContainer)
-            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.75f))
-        }
-        if (!done) {
-            if (active) Button(onClick = onClick) { Text(button) }
-            else FilledTonalButton(onClick = onClick, enabled = false) { Text(button) }
+            Spacer(Modifier.height(14.dp))
+            if (gemma.downloading) LinearProgressIndicator(progress = { gemma.percent / 100f }, modifier = Modifier.fillMaxWidth())
+            else Button(onClick = onOpen) { Text("Continue") }
         }
     }
 }
@@ -294,7 +223,3 @@ private fun ReadyBanner() {
         }
     }
 }
-
-/** Keyboard setup after enabling Yboard (for screenshots). */
-@Composable
-internal fun SetupCardForTests() = SetupCard(enabled = true, selected = false, onEnable = {}, onSelect = {})

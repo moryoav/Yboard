@@ -29,6 +29,7 @@ import com.yboard.keyboard.text.SentenceContext
 import com.yboard.keyboard.text.Suggester
 import com.yboard.keyboard.text.UserWords
 import com.yboard.keyboard.ui.MainActivity
+import com.yboard.keyboard.ui.Setup
 import com.yboard.keyboard.voice.OpenAi
 import com.yboard.keyboard.voice.Wav
 import java.io.File
@@ -522,6 +523,7 @@ internal class PredictionImeChecks(private val instrumentation: Instrumentation)
     }
 
     private fun checkComposeWordReplacement() {
+        Setup.close(instrumentation.targetContext) // The test field is on the home screen.
         val activity = instrumentation.startActivitySync(
             Intent(instrumentation.targetContext, MainActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK),

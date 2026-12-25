@@ -46,7 +46,7 @@ private val fakeRegistryOwner = object : ActivityResultRegistryOwner {
 }
 
 @Composable
-private fun Wrap(content: @Composable () -> Unit) {
+internal fun Wrap(content: @Composable () -> Unit) {
     CompositionLocalProvider(LocalActivityResultRegistryOwner provides fakeRegistryOwner) {
         YboardTheme { content() }
     }
@@ -98,12 +98,6 @@ class AppScreensLight {
             setColorFilter(0xFF1B2A5B.toInt())
         })
         paparazzi.snapshot(row)
-    }
-
-    @Test fun keyboardSetup() = paparazzi.snapshot {
-        Wrap {
-            com.yboard.keyboard.ui.SetupCardForTests()
-        }
     }
 
     @Test fun shortcutsScreen() = paparazzi.snapshot {

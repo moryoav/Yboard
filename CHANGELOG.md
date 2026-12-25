@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.32.0
+
+- Added a guided setup for a new phone. It takes you through turning on Yboard, making it your keyboard and downloading Gemma, then optionally the microphone, notifications and updates. Each step opens the right place in Android and continues as soon as it is done. The last page is there to try typing and swiping.
+- Added Setup guide to the home screen, which opens the setup again at any time.
+- Changed the Gemma download to continue after you leave the app or the screen turns off, with its progress in a notification. It recovers from a short loss of connection and uses mobile data only when you say so.
+- Added a button to Android's settings for when the microphone was refused and Android no longer asks.
+- Fixed the button that turns update notifications back on. After you had refused them, it opened a switch without effect.
+- Fixed screens that jumped back to the top when you returned to them.
+
 ## 1.31.0
 
 - Changed the text the local model reads from the last two sentences to your whole message. In a very long text it reads the last part.

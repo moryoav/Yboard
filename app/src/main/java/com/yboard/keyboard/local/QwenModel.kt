@@ -2,9 +2,13 @@ package com.yboard.keyboard.local
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.net.ConnectivityManager
 import android.os.Handler
 import android.os.Looper
 import android.os.StatFs
+import android.os.SystemClock
+import android.system.ErrnoException
+import android.system.OsConstants
 import androidx.annotation.MainThread
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -13,10 +17,12 @@ import okhttp3.Call
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
+import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
 import java.util.concurrent.CopyOnWriteArraySet
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
@@ -26,6 +32,9 @@ object QwenModel {
     private const val GEMMA_URL = "https://huggingface.co/ggml-org/gemma-3-270m-qat-GGUF/resolve/455826a6464d1f352ff560df17f6f9eeec230082/$GEMMA_FILE"
     private const val GEMMA_ACCEPTED = "gemma_terms_2026_04_01"
     const val GEMMA_TERMS_URL = "https://gemma.ai/resources/terms/"
+    private const val NO_SPACE = "Not enough free space. Free some storage and try again."
+    private const val RETRY_SECONDS = 3L
+    private const val PATIENCE_MS = 60_000L
 
     enum class Variant(
         val label: String,
@@ -50,7 +59,10 @@ object QwenModel {
         val removing: Boolean = false,
         val bytes: Long = 0,
         val error: String? = null,
-    )
+    ) {
+        /** How much of Gemma has arrived. */
+        val percent: Int get() = (bytes * 100 / Variant.GEMMA.size).toInt()
+    }
 
     /** Gemma's download, and the [retired] model that keeps predictions working until Gemma is ready. */
     data class Catalog(val gemma: State = State(), val retired: Variant? = null) {
@@ -68,7 +80,11 @@ object QwenModel {
     private val http = OkHttpClient.Builder().connectTimeout(20, TimeUnit.SECONDS).readTimeout(45, TimeUnit.SECONDS).build()
     private class Transfer {
         @Volatile var call: Call? = null
-        @Volatile var stopped = false
+        private val stop = CountDownLatch(1)
+        val stopped get() = stop.count == 0L
+        fun stop() { stop.countDown(); call?.cancel() }
+        /** Returns true as soon as the transfer is stopped. */
+        fun wait(seconds: Long) = stop.await(seconds, TimeUnit.SECONDS)
     }
     private var transfer: Transfer? = null
     private var prefs: SharedPreferences? = null
@@ -147,20 +163,46 @@ object QwenModel {
         val job = Transfer()
         transfer = job
         publish(current.copy(downloading = true, error = null))
+        ModelDownloadService.start(context)
+        val network = context.getSystemService(ConnectivityManager::class.java)
         worker.execute {
             val part = part(Variant.GEMMA)
             val next = try {
-                receive(job, part)
+                receivePatiently(job, part, network)
                 State(ready = true)
             } catch (error: Exception) {
-                State(bytes = part.length().coerceAtMost(Variant.GEMMA.size),
-                    error = if (job.stopped) null else error.message ?: "Could not download the model. Try again.")
+                State(bytes = part.length().coerceAtMost(Variant.GEMMA.size), error = if (job.stopped) null else explain(error))
             }
             synchronized(this) {
                 transfer = null
                 publish(next)
             }
         }
+    }
+
+    /** Goes on by itself after a short loss of connection, but moves from Wi-Fi to mobile data only when you say so. */
+    private fun receivePatiently(job: Transfer, part: File, network: ConnectivityManager) {
+        fun onMobileData() = network.activeNetwork != null && network.isActiveNetworkMetered
+        val mobileData = onMobileData()
+        var lastProgress: Long? = null
+        while (true) {
+            val before = part.length()
+            try {
+                return receive(job, part)
+            } catch (error: IOException) {
+                val now = SystemClock.elapsedRealtime()
+                if (part.length() > before) lastProgress = now
+                if (lastProgress == null || now - lastProgress > PATIENCE_MS || job.wait(RETRY_SECONDS)) throw error
+                check(mobileData || !onMobileData()) { "Wi-Fi dropped out, so the download stopped. Resuming uses mobile data." }
+            }
+        }
+    }
+
+    /** What you can do about it, instead of the network library's own wording. */
+    private fun explain(error: Exception): String = when {
+        error !is IOException -> error.message ?: "Could not download the model. Try again."
+        (error.cause as? ErrnoException)?.errno == OsConstants.ENOSPC -> NO_SPACE
+        else -> "No connection to the download server. Check your internet and try again."
     }
 
     private fun receive(job: Transfer, part: File) {
@@ -176,7 +218,7 @@ object QwenModel {
         }
         var offset = part.length()
         check(StatFs(checkNotNull(directory).absolutePath).availableBytes > model.size - offset + 32L * 1024 * 1024) {
-            "Not enough free space. Free some storage and try again."
+            NO_SPACE
         }
         // An origin that ignores Range may send the entire file again.
         val request = Request.Builder().url(GEMMA_URL).apply { if (offset > 0) header("Range", "bytes=$offset-") }.build()
@@ -198,13 +240,13 @@ object QwenModel {
                 response.body?.byteStream()?.use { input ->
                     val buffer = ByteArray(128 * 1024)
                     while (true) {
-                        if (job.stopped) throw java.io.IOException("Download paused")
+                        if (job.stopped) throw IOException("Download paused")
                         val size = input.read(buffer)
                         if (size < 0) break
                         count += size
                         check(count <= model.size) { "The model download did not match the expected file." }
                         digest.update(buffer, 0, size); output.write(buffer, 0, size)
-                        val now = android.os.SystemClock.elapsedRealtime()
+                        val now = SystemClock.elapsedRealtime()
                         if (now - lastUpdate > 200) { publish(State(downloading = true, bytes = count)); lastUpdate = now }
                     }
                 } ?: error("The model download was empty.")
@@ -220,11 +262,8 @@ object QwenModel {
         }
     }
 
-    @Synchronized fun pause() {
-        val job = transfer ?: return
-        job.stopped = true
-        job.call?.cancel()
-    }
+    @Synchronized fun pause() { transfer?.stop() }
+
     private fun activate(part: File) {
         val model = Variant.GEMMA
         Files.move(part.toPath(), file(model).toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)

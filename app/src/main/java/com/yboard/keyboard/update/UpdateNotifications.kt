@@ -39,12 +39,14 @@ object UpdateNotifications {
             channel.importance != NotificationManager.IMPORTANCE_NONE
     }
 
+    /** The page with the switch that is off: the one for the whole app, or the one for this channel. */
     fun settingsIntent(context: Context): Intent {
         val manager = context.getSystemService(NotificationManager::class.java)
-        val action = if (manager.areNotificationsEnabled()) Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS
-        else Settings.ACTION_APP_NOTIFICATION_SETTINGS
-        return Intent(action).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
-            .putExtra(Settings.EXTRA_CHANNEL_ID, CHANNEL_ID)
+        val page = if (manager.areNotificationsEnabled())
+            Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_CHANNEL_ID, CHANNEL_ID)
+        // Never with a channel. The page of the app would then only switch that channel.
+        else Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+        return page.putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
     }
 
     /** Called off the main thread after the updater validates the public release. */

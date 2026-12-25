@@ -31,8 +31,10 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.lifecycleScope
 import com.yboard.keyboard.settings.Prefs
@@ -46,6 +48,7 @@ import kotlinx.coroutines.withContext
 
 enum class Screen(val title: String) {
     HOME("Yboard"),
+    SETUP("Setup guide"),
     THEMES("Themes"),
     CUSTOMIZE("Customize look"),
     LAYOUT("Layout & size"),
@@ -81,6 +84,16 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        visible = true
+    }
+
+    override fun onStop() {
+        visible = false
+        super.onStop()
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         handleLaunchRequest(intent)
@@ -93,6 +106,9 @@ class MainActivity : ComponentActivity() {
     }
 
     companion object {
+        /** Whether the app is on screen right now. */
+        var visible = false
+            private set
         const val EXTRA_OPEN = "open"
         const val OPEN_VOICE = "voice"
         const val OPEN_ABOUT = "about"
@@ -105,7 +121,10 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun YboardSettingsApp(openRequest: MutableState<String?> = mutableStateOf(null)) {
     val settings by Prefs.state.collectAsState()
-    var stackNames by rememberSaveable { mutableStateOf(listOf(Screen.HOME.name)) }
+    val context = LocalContext.current
+    var stackNames by rememberSaveable {
+        mutableStateOf(listOfNotNull(Screen.HOME.name, Screen.SETUP.name.takeIf { Setup.opensByItself(context) }))
+    }
     val stack = stackNames.map { Screen.valueOf(it) }
     val top = stack.last()
     val below = stack.getOrNull(stack.size - 2)
@@ -136,14 +155,22 @@ fun YboardSettingsApp(openRequest: MutableState<String?> = mutableStateOf(null))
         }
     }
 
+    fun closeTop() {
+        if (stackNames.last() == Screen.SETUP.name) {
+            Setup.close(context)
+            saved.removeState(Screen.SETUP.name) // The next look at it starts with the overview.
+        }
+        stackNames = stackNames.dropLast(1)
+        searchTarget = null
+    }
+
     fun back() {
         if (moving || stackNames.size <= 1) return
         moving = true
         side = 1f
         scope.launch {
             slide.animateTo(1f, tween(SLIDE_OUT_MS, easing = FastOutSlowInEasing))
-            stackNames = stackNames.dropLast(1)
-            searchTarget = null
+            closeTop()
             slide.snapTo(0f)
             moving = false
         }
@@ -159,8 +186,7 @@ fun YboardSettingsApp(openRequest: MutableState<String?> = mutableStateOf(null))
                 slide.snapTo(e.progress * 0.85f)
             }
             slide.animateTo(1f, tween(SLIDE_OUT_MS, easing = FastOutSlowInEasing))
-            stackNames = stackNames.dropLast(1)
-            searchTarget = null
+            closeTop()
             slide.snapTo(0f)
         } catch (e: CancellationException) {
             withContext(NonCancellable) { slide.animateTo(0f, tween(SLIDE_OUT_MS)) }
@@ -170,18 +196,23 @@ fun YboardSettingsApp(openRequest: MutableState<String?> = mutableStateOf(null))
         }
     }
 
+    /** Goes straight to a screen. A setup you haven't finished stays below it. */
+    fun jump(screen: Screen) {
+        stackNames = stackNames.takeWhile { it == Screen.HOME.name || it == Screen.SETUP.name } + screen.name
+    }
+
     val request = openRequest.value
     LaunchedEffect(request) {
         if (request == MainActivity.OPEN_TYPING) {
-            stackNames = listOf(Screen.HOME.name, Screen.TYPING.name)
+            jump(Screen.TYPING)
             openRequest.value = null
         }
         if (request == MainActivity.OPEN_AI_MODELS) {
-            stackNames = listOf(Screen.HOME.name, Screen.AI_MODELS.name)
+            jump(Screen.AI_MODELS)
             openRequest.value = null
         }
         if (request == MainActivity.OPEN_ABOUT || request == MainActivity.OPEN_UPDATES) {
-            stackNames = listOf(Screen.HOME.name, Screen.ABOUT.name)
+            jump(Screen.ABOUT)
             if (request == MainActivity.OPEN_UPDATES) {
                 searchTarget = "Updates"
                 updateCheckRequested = true
@@ -189,7 +220,7 @@ fun YboardSettingsApp(openRequest: MutableState<String?> = mutableStateOf(null))
             openRequest.value = null
         }
         if (request == MainActivity.OPEN_VOICE) {
-            stackNames = listOf(Screen.HOME.name, Screen.VOICE.name)
+            jump(Screen.VOICE)
             openRequest.value = null
         }
     }
@@ -198,6 +229,7 @@ fun YboardSettingsApp(openRequest: MutableState<String?> = mutableStateOf(null))
     fun ScreenContent(screen: Screen) {
         when (screen) {
             Screen.HOME -> HomeScreen(settings, onOpen = { open(it) }, onSearchPick = { open(it.screen, it.target) })
+            Screen.SETUP -> SetupScreen(onOpen = { open(it) }, onClose = ::back)
             Screen.THEMES -> ThemesScreen(settings, onBack = ::back, onCustomize = { open(Screen.CUSTOMIZE) })
             Screen.CUSTOMIZE -> CustomizeScreen(settings, onBack = ::back)
             Screen.LAYOUT -> LayoutScreen(settings, onBack = ::back, onToolbar = { open(Screen.TOOLBAR) })
@@ -228,39 +260,34 @@ fun YboardSettingsApp(openRequest: MutableState<String?> = mutableStateOf(null))
     BoxWithConstraints(Modifier.fillMaxSize().background(background)) {
         val width = constraints.maxWidth.toFloat()
         val v = slide.value
-        // The screen underneath, while the top one slides: it drifts in a little and brightens.
-        if (v > 0f && below != null) {
-            key(below) {
+        // One loop for both: a screen keeps its state only if it stays in the same place of the code when it moves below.
+        listOfNotNull(below.takeIf { v > 0f }, top).forEach { screen ->
+            key(screen) {
+                val onTop = screen == top
                 Box(
                     Modifier
                         .fillMaxSize()
-                        .graphicsLayer { translationX = -(1f - v) * width * 0.25f * side }
+                        .graphicsLayer {
+                            // The screen underneath, while the top one slides: it drifts in a little and brightens.
+                            translationX = if (onTop) v * width * side else -(1f - v) * width * 0.25f * side
+                            if (onTop && v > 0f) {
+                                val sc = 1f - 0.06f * v
+                                scaleX = sc
+                                scaleY = sc
+                                shadowElevation = 18.dp.toPx()
+                                shape = RoundedCornerShape(28.dp)
+                                clip = true
+                            }
+                        }
+                        .drawWithContent {
+                            drawContent()
+                            if (!onTop) drawRect(Color.Black, alpha = 0.22f * (1f - v))
+                        }
                         .background(background)
                 ) {
-                    saved.SaveableStateProvider(below.name) { ScreenContent(below) }
-                }
-            }
-            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.22f * (1f - v))))
-        }
-        key(top) {
-            Box(
-                Modifier
-                    .fillMaxSize()
-                    .graphicsLayer {
-                        translationX = v * width * side
-                        if (v > 0f) {
-                            val sc = 1f - 0.06f * v
-                            scaleX = sc
-                            scaleY = sc
-                            shadowElevation = 18.dp.toPx()
-                            shape = RoundedCornerShape(28.dp)
-                            clip = true
-                        }
+                    CompositionLocalProvider(LocalSearchTarget provides searchTarget.takeIf { onTop }) {
+                        saved.SaveableStateProvider(screen.name) { ScreenContent(screen) }
                     }
-                    .background(background)
-            ) {
-                CompositionLocalProvider(LocalSearchTarget provides searchTarget) {
-                    saved.SaveableStateProvider(top.name) { ScreenContent(top) }
                 }
             }
         }

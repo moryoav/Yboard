@@ -2,8 +2,6 @@ package com.yboard.keyboard.ui
 
 import android.Manifest
 import android.content.pm.PackageManager
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -35,6 +33,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.yboard.keyboard.R
 import com.yboard.keyboard.settings.Prefs
 import com.yboard.keyboard.settings.YboardSettings
@@ -54,13 +53,14 @@ fun VoiceScreen(settings: YboardSettings, onModels: () -> Unit, onBack: () -> Un
     var showKey by remember { mutableStateOf(false) }
     var checking by remember { mutableStateOf(false) }
     var result by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
-    var micAllowed by remember {
-        mutableStateOf(
-            !preview && ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
-                PackageManager.PERMISSION_GRANTED
-        )
+    fun allowed() = !preview && ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
+        PackageManager.PERMISSION_GRANTED
+    var micAllowed by remember { mutableStateOf(allowed()) }
+    val microphone = rememberPermissionRequest(Manifest.permission.RECORD_AUDIO) { micAllowed = it }
+    LifecycleResumeEffect(Unit) {
+        micAllowed = allowed()
+        onPauseOrDispose { }
     }
-    val askMic = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { micAllowed = it }
 
     fun check(key: String) {
         checking = true
@@ -152,13 +152,16 @@ fun VoiceScreen(settings: YboardSettings, onModels: () -> Unit, onBack: () -> Un
                 }
             } else {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
-                    Button(onClick = { askMic.launch(Manifest.permission.RECORD_AUDIO) }, modifier = Modifier.fillMaxWidth()) {
+                    Button(
+                        onClick = { if (microphone.silent) context.startActivity(appSettings(context)) else microphone.ask() },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
                         Icon(painterResource(R.drawable.ic_mic), null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.size(8.dp))
-                        Text("Allow microphone")
+                        Text(if (microphone.silent) "Open settings" else "Allow microphone")
                     }
                 }
-                HintText("Yboard records between the Start and Stop taps.")
+                HintText(if (microphone.silent) MICROPHONE_SILENT else "Yboard records between the Start and Stop taps.")
             }
         }
 
