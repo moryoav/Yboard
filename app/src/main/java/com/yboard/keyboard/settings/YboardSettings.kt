@@ -221,6 +221,10 @@ data class YboardSettings(
             if (isEmpty()) add("en")
         }
 
+    /** What 🌐 switches between. An email box always has English, because addresses are. */
+    fun languagesIn(emailBox: Boolean): List<String> =
+        if (emailBox) (listOf("en") + enabledLanguages).distinct() else enabledLanguages
+
     val activeLanguage: String
         get() = if (language in enabledLanguages) language else enabledLanguages.first()
 

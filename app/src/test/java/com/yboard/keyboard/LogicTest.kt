@@ -45,8 +45,8 @@ class LogicTest {
 
     @Test
     fun everyRowFitsTheKeyboardWidth() {
-        for (mode in Mode.entries) for (lang in listOf("en", "he")) for (numRow in listOf(true, false)) for (multi in listOf(true, false)) {
-            val layout = Layouts.build(mode, lang, numRow, multi)
+        for (mode in Mode.entries) for (lang in listOf("en", "he")) for (numRow in listOf(true, false)) for (multi in listOf(true, false)) for (email in listOf(true, false)) {
+            val layout = Layouts.build(mode, lang, numRow, multi, email)
             layout.rows.forEach { row ->
                 val width = row.keys.sumOf { it.width.toDouble() }
                 assertTrue("$mode/$lang row is $width wide", width <= 10.0001)

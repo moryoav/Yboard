@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.37.1
+
+- Added the language key 🌐 to email boxes, such as To in Gmail. They still open in English, and one tap switches to Hebrew, for example to find a contact by name.
+- Removed endings like @gmail.com from the strip while you type Hebrew in an email box.
+
 ## 1.37.0
 
 - Removed the Your email field. Google or your password manager already offers your address in email boxes, and Yboard's own never showed next to theirs. The saved address is deleted. The @ and .com keys and endings like @gmail.com stay.

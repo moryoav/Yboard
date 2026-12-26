@@ -212,6 +212,57 @@ internal class PredictionImeChecks(private val instrumentation: Instrumentation)
         } finally { onMain { Prefs.update { saved } } }
     }
 
+    fun checkEmailLanguage(): String {
+        Prefs.init(instrumentation.targetContext)
+        val saved = Prefs.current
+        val emailBox = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS
+        fun key(matches: (KeyDef) -> Boolean) = keyboard().layoutDef.rows.flatMap { it.keys }.single(matches)
+        fun globe() = ime.onKey(key { it.type == KeyType.GLOBE })
+        fun shows(language: String, whenever: String) {
+            val shown = keyboard().layoutDef.language
+            check(shown == language) { "$whenever: the letters are $shown instead of $language" }
+        }
+        try {
+            // Hebrew is already the keyboard's language, so the switch in the email box doesn't change a setting.
+            onMain { Prefs.update { it.copy(language = "he", english = true, hebrew = true, emailHelpers = true, autoCaps = false) } }
+            launch("", emailBox)
+            onMain {
+                shows("en", "Email box")
+                globe()
+                shows("he", "Email box after 🌐")
+                "יוסי".forEach { letter -> ime.onKey(key { it.label == letter.toString() }) }
+            }
+            await("Hebrew name without endings like @gmail.com") { text() == "יוסי" && slots().all { it.isEmpty() } }
+            onMain {
+                ime.onStartInputView(ime.currentInputEditorInfo, true) // Mail apps do this after you pick a contact.
+                shows("he", "Email box after the app restarted the input")
+                globe()
+                shows("en", "Email box after a second 🌐")
+                check(Prefs.current.activeLanguage == "en") { "🌐 in an email box didn't change the keyboard's language" }
+                ime.onKey(key { it.type == KeyType.SYMBOLS })
+                globe()
+                shows("he", "Email box after 🌐 on the ?123 page")
+                check(keyboard().layoutDef.letters)
+            }
+            launch("", emailBox)
+            onMain { shows("he", "Next email box of the app") }
+            launch("")
+            onMain { shows("he", "Text box after choosing Hebrew") }
+            launch("yossi", emailBox)
+            onMain {
+                shows("en", "Email box after a text box")
+                check("@gmail.com" in slots()) { "No endings for an address: ${slots()}" }
+                Prefs.update { it.copy(english = false) }
+                globe()
+                shows("he", "Email box with only Hebrew turned on, after 🌐")
+                Prefs.update { it.copy(english = true, hebrew = false) }
+                shows("en", "Email box after turning Hebrew off")
+                check(keyboard().layoutDef.rows.last().keys.none { it.type == KeyType.GLOBE }) { "🌐 with one language" }
+            }
+            return "🌐 in email boxes, Hebrew names without endings, and English again in the next one passed"
+        } finally { onMain { Prefs.update { saved } } }
+    }
+
     fun checkAdaptivePredictions(): String {
         val context = instrumentation.targetContext
         Prefs.init(context)

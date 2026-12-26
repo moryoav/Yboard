@@ -62,6 +62,8 @@ class KeyboardSmokeInstrumentation : Instrumentation() {
                 result.putString("result", checkTypingDiagnosticsCapacity())
             } else if (mode == "composer_toolbar") {
                 result.putString("result", PredictionImeChecks(this).checkComposerToolbar())
+            } else if (mode == "email_language") {
+                result.putString("result", PredictionImeChecks(this).checkEmailLanguage())
             } else if (mode == "autofill_bar") {
                 var failure: Throwable? = null
                 runOnMainSync { try { checkAutofillBar() } catch (error: Throwable) { failure = error } }

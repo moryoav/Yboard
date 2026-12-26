@@ -113,14 +113,14 @@ object Layouts {
         multiLang: Boolean,
         email: Boolean = false,
     ): LayoutDef = when (mode) {
-        Mode.LETTERS -> if (language == "he") hebrew(numberRow, multiLang) else english(numberRow, multiLang, email)
+        Mode.LETTERS -> if (language == "he") hebrew(numberRow, multiLang, email) else english(numberRow, multiLang, email)
         Mode.SYMBOLS -> symbols(language, multiLang)
         Mode.SYMBOLS2 -> symbols2(language, multiLang)
         Mode.NUMBER -> numpad(false, language)
         Mode.PHONE -> numpad(true, language)
     }
 
-    private fun english(numberRow: Boolean, multiLang: Boolean, email: Boolean = false): LayoutDef {
+    private fun english(numberRow: Boolean, multiLang: Boolean, email: Boolean): LayoutDef {
         val digits = "1234567890"
         val row1 = "qwertyuiop".mapIndexed { i, ch ->
             val s = ch.toString()
@@ -141,7 +141,7 @@ object Layouts {
     }
 
     /** Gboard's Hebrew layout: ' - ק ר א ט ו ן ם פ / ש ד ג כ ע י ח ל ך ף / ז ס ב ה נ מ צ ת ץ ⌫ */
-    private fun hebrew(numberRow: Boolean, multiLang: Boolean): LayoutDef {
+    private fun hebrew(numberRow: Boolean, multiLang: Boolean, email: Boolean): LayoutDef {
         val digits = "1234567890"
         val extras = mapOf(
             "'" to listOf("\"", "׳", "״", "`"),
@@ -158,7 +158,7 @@ object Layouts {
         val rows = buildList {
             if (numberRow) add(RowDef(numberRowKeys, 0.78f))
             add(RowDef(row1)); add(RowDef(row2)); add(RowDef(row3))
-            add(bottomRow("he", Mode.LETTERS, multiLang))
+            add(bottomRow("he", Mode.LETTERS, multiLang, email))
         }
         return LayoutDef(rows, letters = true, language = "he")
     }

@@ -16,7 +16,8 @@ object EmailHelper {
      * The middle one is the best guess.
      */
     fun chips(token: String): List<Chip?> {
-        if (token.isEmpty()) return listOf(null, null, null)
+        // Hebrew letters are a name you're looking for, not the start of an address.
+        if (token.isEmpty() || token.any { it > '\u007F' }) return listOf(null, null, null)
         val at = token.indexOf('@')
         if (at < 0) return listOf(Chip("@walla.co.il"), Chip("@gmail.com"), Chip("@hotmail.com"))
         val domain = token.substring(at + 1)

@@ -141,6 +141,8 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
     /** In an email box: what each strip slot types (null = empty). */
     private var emailChips: List<com.yboard.keyboard.text.EmailHelper.Chip?> = emptyList()
     private var emailField = false
+    /** Email boxes start in English. 🌐 changes that for the app's email boxes, until you use another box or app. */
+    private var emailLanguage = "en"
     private var currentWord = ""
     private val rejected = HashSet<String>()
 
@@ -326,8 +328,8 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
 
     override fun onStartInputView(info: EditorInfo, restarting: Boolean) {
         super.onStartInputView(info, restarting)
-        val continuingEditor = restarting && predictionFieldActive &&
-            info.packageName == editorInfo?.packageName && info.fieldId == editorInfo?.fieldId
+        val sameApp = info.packageName == editorInfo?.packageName
+        val continuingEditor = restarting && predictionFieldActive && sameApp && info.fieldId == editorInfo?.fieldId
         if (!continuingEditor) wordLearning.clear()
         if (!continuingEditor || !canOfferClipboard(info)) dismissClipboardOffer()
         closeSticker()
@@ -364,6 +366,7 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
             (info.inputType and InputType.TYPE_MASK_VARIATION).let {
                 it == InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS || it == InputType.TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS
             }
+        if (!emailField || !sameApp) emailLanguage = "en"
         LocalQwen.warmUp(this)
         learningAllowed = suggestionsAllowed &&
             (info.imeOptions and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING) == 0
@@ -1022,11 +1025,9 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
 
     private fun refreshLayout() {
         val kv = root?.keyboard ?: return
-        // Email addresses are English, with @ and .com keys (and no 🌐 key).
         val email = emailLayout()
         val layout = Layouts.build(
-            mode, layoutLanguage(), settings.numberRow, settings.enabledLanguages.size > 1 && !email,
-            email = email,
+            mode, layoutLanguage(), settings.numberRow, multiLang = settings.languagesIn(email).size > 1, email = email,
         )
         if (layout != kv.layoutDef) kv.setLayout(layout)
         kv.shiftState = shift
@@ -1034,8 +1035,10 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
 
     private fun emailLayout() = emailField && settings.emailHelpers
 
-    /** The language of the letters on screen (email boxes always show English). */
-    private fun layoutLanguage() = if (emailLayout()) "en" else settings.activeLanguage
+    /** The language of the letters on screen. */
+    private fun layoutLanguage() =
+        if (emailLayout()) emailLanguage.takeIf { it in settings.languagesIn(emailBox = true) } ?: "en"
+        else settings.activeLanguage
 
     private fun setShift(s: ShiftState) {
         shift = s
@@ -1237,12 +1240,13 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
     }
 
     private fun switchLanguage() {
-        val langs = settings.enabledLanguages
+        val langs = settings.languagesIn(emailLayout())
         if (langs.size < 2) return
-        val i = langs.indexOf(settings.activeLanguage)
-        val next = langs[(i + 1) % langs.size]
+        val next = langs[(langs.indexOf(layoutLanguage()) + 1) % langs.size]
         mode = Mode.LETTERS
+        if (emailLayout()) emailLanguage = next
         Prefs.update { it.copy(language = next) }
+        refreshLayout() // For when only the email box's language changed.
         if (next != "en") setShift(ShiftState.OFF) else updateAutoShift()
         if (emojiSearchBar != null) refreshEmojiSearch()
     }

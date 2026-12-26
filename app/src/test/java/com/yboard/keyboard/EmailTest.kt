@@ -1,5 +1,6 @@
 package com.yboard.keyboard
 
+import com.yboard.keyboard.keyboard.KeyDef
 import com.yboard.keyboard.keyboard.KeyType
 import com.yboard.keyboard.keyboard.Layouts
 import com.yboard.keyboard.keyboard.Mode
@@ -26,6 +27,8 @@ class EmailTest {
         // Empty box: nothing, so the tools stay. While typing: the usual endings, @gmail.com in the middle.
         assertEquals(listOf(null, null, null), EmailHelper.chips(""))
         assertEquals(listOf(Chip("@walla.co.il"), Chip("@gmail.com"), Chip("@hotmail.com")), EmailHelper.chips("yossi"))
+        // Hebrew: you're looking for a contact by name.
+        assertEquals(listOf(null, null, null), EmailHelper.chips("יוסי"))
     }
 
     @Test
@@ -40,16 +43,35 @@ class EmailTest {
 
     @Test
     fun emailKeys() {
-        val row = Layouts.build(Mode.LETTERS, "en", numberRow = false, multiLang = false, email = true).rows.last().keys
-        val labels = row.map { it.label }
-        assertTrue("@" in labels)
-        assertTrue(".com" in labels)
-        assertFalse(row.any { it.type == KeyType.COMMA || it.type == KeyType.GLOBE })
-        assertEquals(10f, row.sumOf { it.width.toDouble() }.toFloat(), 0.001f)
-        // Normal boxes keep the comma.
-        val normal = Layouts.build(Mode.LETTERS, "en", numberRow = false, multiLang = true).rows.last().keys
+        fun bottomRow(language: String, multiLang: Boolean, email: Boolean = true) =
+            Layouts.build(Mode.LETTERS, language, numberRow = false, multiLang, email).rows.last().keys
+        for (multiLang in listOf(true, false)) {
+            val row = bottomRow("en", multiLang)
+            val labels = row.map { it.label }
+            assertTrue("@" in labels)
+            assertTrue(".com" in labels)
+            assertFalse(row.any { it.type == KeyType.COMMA })
+            assertEquals(multiLang, row.any { it.type == KeyType.GLOBE })
+            assertEquals(10f, row.sumOf { it.width.toDouble() }.toFloat(), 0.001f)
+            // No key moves when you switch to Hebrew.
+            assertEquals(row, bottomRow("he", multiLang))
+        }
+        // Normal boxes keep the comma, and 🌐 has the same place in both.
+        val normal = bottomRow("en", multiLang = true, email = false)
         assertTrue(normal.any { it.type == KeyType.COMMA })
         assertFalse(normal.any { it.label == ".com" })
+        fun globeAt(row: List<KeyDef>) = row.takeWhile { it.type != KeyType.GLOBE }.sumOf { it.width.toDouble() }
+        assertEquals(globeAt(normal), globeAt(bottomRow("en", multiLang = true)), 0.001)
+    }
+
+    @Test
+    fun emailLanguages() {
+        val both = listOf("en", "he")
+        assertEquals(both, YboardSettings().languagesIn(emailBox = true))
+        // With only Hebrew turned on, addresses still need English and names Hebrew.
+        assertEquals(both, YboardSettings(english = false).languagesIn(emailBox = true))
+        assertEquals(listOf("he"), YboardSettings(english = false).languagesIn(emailBox = false))
+        assertEquals(listOf("en"), YboardSettings(hebrew = false).languagesIn(emailBox = true))
     }
 
     @Test

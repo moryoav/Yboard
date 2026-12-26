@@ -107,19 +107,23 @@ class NewFeatureShots {
     @Test fun hebrewToolbar() = paparazzi.snapshot(board(YboardSettings(theme = ThemePresets.dark, language = "he")))
 
     @Test fun emailKeyboardDomains() = paparazzi.snapshot(board(YboardSettings(theme = ThemePresets.light)) {
-        it.keyboard.setLayout(Layouts.build(Mode.LETTERS, "en", numberRow = false, multiLang = false, email = true))
+        it.keyboard.setLayout(Layouts.build(Mode.LETTERS, "en", numberRow = false, multiLang = true, email = true))
         it.toolbar.setSuggestions(listOf("@walla.co.il", "@gmail.com", "@hotmail.com"), 1)
     })
 
     @Test fun emailKeyboardEmptyBox() = paparazzi.snapshot(board(YboardSettings(theme = ThemePresets.midnight)) {
-        it.keyboard.setLayout(Layouts.build(Mode.LETTERS, "en", numberRow = false, multiLang = false, email = true))
+        it.keyboard.setLayout(Layouts.build(Mode.LETTERS, "en", numberRow = false, multiLang = true, email = true))
+    })
+
+    @Test fun emailKeyboardHebrew() = paparazzi.snapshot(board(YboardSettings(theme = ThemePresets.dark)) {
+        it.keyboard.setLayout(Layouts.build(Mode.LETTERS, "he", numberRow = false, multiLang = true, email = true))
     })
 
     /** The tallest keys, the largest letters and the narrow one-handed keyboard: every word still fits its key. */
     @Test fun emailKeyboardLargestText() = paparazzi.snapshot(board(YboardSettings(
         theme = ThemePresets.light.copy(fontScale = 1.4f), heightScale = 1.35f, oneHanded = OneHanded.RIGHT,
     )) {
-        it.keyboard.setLayout(Layouts.build(Mode.LETTERS, "en", numberRow = false, multiLang = false, email = true))
+        it.keyboard.setLayout(Layouts.build(Mode.LETTERS, "en", numberRow = false, multiLang = true, email = true))
     })
 
     /** Where logins / codes go. On the phone Android draws the chips; plain pills stand in for them here. */
