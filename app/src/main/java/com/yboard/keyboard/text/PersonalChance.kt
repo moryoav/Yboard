@@ -3,11 +3,12 @@ package com.yboard.keyboard.text
 /**
  * Mixes the model's chance of a word with your own habits: how often you use the word at all, and how often it
  * followed the word before it. One use says next to nothing. The more often you used that previous word, the
- * more its history counts, and after about twenty times it weighs as much as the model.
+ * more its history counts, and after about twenty times it weighs as much as the model. Without a text before
+ * the word, only how often you use it counts.
  */
-internal class PersonalChance(private val user: UserWords, before: String) {
+internal class PersonalChance(private val user: UserWords, before: String?) {
     private val uses = user.uses().coerceAtLeast(1)
-    private val after = user.next.after(before)
+    private val after = before?.let(user.next::after)
     private val seen = after?.counts?.values?.sumOf(::beyondChance) ?: 0.0
 
     /** What you wrote here at least twice, even if the model does not think of it. */

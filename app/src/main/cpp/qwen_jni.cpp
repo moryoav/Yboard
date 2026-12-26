@@ -203,12 +203,13 @@ struct Engine {
         if (result != 0) { reset(); check(); throw std::runtime_error("The model could not evaluate this sentence"); }
         check();
     }
-    void prepare(std::string text, int64_t ticket) {
+    // open: an empty text ends in a space, because the search for a typed first word looks for one without it.
+    void prepare(std::string text, int64_t ticket, bool open = false) {
         expected = ticket; check();
         while (!text.empty() && space(text.back())) text.pop_back();
         // Frame a short fragment as ordinary message text, rather than an
         // isolated code/file-name completion in the base model's training mix.
-        text = "Text message: " + text;
+        text = "Text message:" + (text.empty() && !open ? "" : " " + text);
         auto tokens = tokenize(text, true);
         if (tokens.empty()) throw std::runtime_error("The editor did not provide sentence context");
         ensure_capacity(tokens.size() + 768);
@@ -252,9 +253,9 @@ struct Engine {
     struct Node { std::string raw; double score; int seq; int parent; llama_token token; };
     std::vector<std::pair<std::string, double>> predict(const std::string & text, const std::string & typed,
             int64_t ticket, size_t limit, double * punctuation) {
-        prepare(text, ticket);
-        const std::string prefix = folded(typed);
         const bool need_space = !text.empty();
+        prepare(text, ticket, !need_space);
+        const std::string prefix = folded(typed);
         const size_t first_beam = std::max<size_t>(BEAM, limit);
         const double root_total = log_sum(root_logits.data(), vocabulary);
         if (punctuation) {
@@ -359,7 +360,8 @@ struct Engine {
         std::vector<double> next_scores(words.size());
         const double root_total = log_sum(root_logits.data(), vocabulary);
         for (size_t i = 0; i < words.size(); ++i) {
-            tokens.push_back(tokenize((text.empty() ? "" : " ") + words[i], false));
+            // Also a first word brings its space, as the model knows words. Without it, it was scored as a fragment.
+            tokens.push_back(tokenize(" " + words[i], false));
             if (!tokens.back().empty() && tokens.back().size() <= 32) {
                 scores[i] = 0;
                 next_scores[i] = root_logits[tokens.back().front()] - root_total;

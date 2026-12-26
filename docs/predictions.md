@@ -55,7 +55,8 @@ a new phone includes them, but not the finger averages, which depend on the phon
 backup holds both, and brings the finger averages back only on the same phone model.
 **Clear learned words** deletes everything, and removing one word also removes it from what
 follows other words. Password, email, web address and private-learning fields are never
-learned from.
+learned from. Email boxes still use your own words to read swipes, because names are often
+among them.
 
 ## Context and latency
 
@@ -96,6 +97,10 @@ session. For other words, it offers nearby spellings from its English or Hebrew
 dictionary and uses the local model to order alternatives when available. Accepting a
 replacement edits only the target word and preserves surrounding text.
 
+Email and web address boxes show no predictions. There the model only ranks swipes.
+In email boxes it also reads a short hint in front of the text, so that a name is judged
+as a name and not as the start of a message. What you usually write in messages, or
+begin them with, does not count there.
 Password, private-learning, number, phone and incompatible editor fields do not feed
 prediction inference. Context is cleared when the input session ends. A missing model
 or inference error shows a status when the strip has no suggestions. Keyboard text
@@ -142,6 +147,7 @@ separate synthetic editor to check completion, consecutive suggestion acceptance
 literal typing, whole messages, glide ranking, learned words, cancellation and
 private/password fields.
 `spelling_ime` checks corrections during typing and when revisiting a word in the draft.
+`email_language` and `email_swipes` check the language key and swiped names in email boxes.
 These fixtures do not establish broad language accuracy. Phone latency must be measured
 on the actual device.
 

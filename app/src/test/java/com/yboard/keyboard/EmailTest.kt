@@ -1,10 +1,12 @@
 package com.yboard.keyboard
 
+import android.text.InputType
 import com.yboard.keyboard.keyboard.KeyDef
 import com.yboard.keyboard.keyboard.KeyType
 import com.yboard.keyboard.keyboard.Layouts
 import com.yboard.keyboard.keyboard.Mode
 import com.yboard.keyboard.settings.YboardSettings
+import com.yboard.keyboard.text.EditorPolicy
 import com.yboard.keyboard.text.EmailHelper
 import com.yboard.keyboard.text.EmailHelper.Chip
 import com.yboard.keyboard.ui.SettingsIndex
@@ -39,6 +41,53 @@ class EmailTest {
         assertEquals(listOf(Chip(".co.il"), Chip(".com"), Chip(".net")), EmailHelper.chips("dana@company"))
         assertEquals(listOf(null, null, null), EmailHelper.chips("dana@gmail.com"))
         assertEquals(listOf(null, null, null), EmailHelper.chips("dana@company.co"))
+    }
+
+    @Test
+    fun spacesBetweenNamesButNotInsideAnAddress() {
+        // To in a mail app: "dana levi", but "dana.levi" and "dana7".
+        assertFalse(EmailHelper.sameAddress('a', 'l', webPage = false))
+        assertFalse(EmailHelper.sameAddress(',', 'l', webPage = false))
+        assertTrue(EmailHelper.sameAddress('.', 'l', webPage = false))
+        assertTrue(EmailHelper.sameAddress('a', '7', webPage = false))
+        // A web page takes one address, or several with commas. Hebrew is still a name.
+        assertTrue(EmailHelper.sameAddress('a', 'l', webPage = true))
+        assertFalse(EmailHelper.sameAddress(',', 'l', webPage = true))
+        assertFalse(EmailHelper.sameAddress('ה', 'ל', webPage = true))
+    }
+
+    @Test
+    fun hintInTheLanguageOfTheLetters() {
+        assertEquals("Contact: ", EmailHelper.hint("en"))
+        val hebrew = EmailHelper.hint("he")
+        assertTrue(hebrew.any { it in 'א'..'ת' })
+        assertFalse(hebrew.any { it in 'a'..'z' || it in 'A'..'Z' })
+        // The next name follows after a space, as after the names in the box.
+        assertTrue(hebrew.endsWith(", "))
+    }
+
+    @Test
+    fun smallLettersInAnAddress() {
+        assertEquals(listOf("dana", "dan", "zorvikan", "דנה", "ג'ני"),
+            listOf("Dana", "Dan's", "zorvikan", "דנה", "ג'ני").map(EmailHelper::plain))
+    }
+
+    @Test
+    fun swipesButNoPredictionsInAddressBoxes() {
+        val text = InputType.TYPE_CLASS_TEXT
+        val app = text or InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS or InputType.TYPE_TEXT_FLAG_MULTI_LINE
+        val page = text or InputType.TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS
+        val url = text or InputType.TYPE_TEXT_VARIATION_URI
+        for (type in listOf(app, page, url)) {
+            assertTrue(EditorPolicy.address(type))
+            assertTrue(EditorPolicy.glide(type))
+            assertFalse(EditorPolicy.suggestions(type))
+        }
+        assertEquals(listOf(true, true, false), listOf(app, page, url).map(EditorPolicy::email))
+        assertEquals(listOf(false, true, false), listOf(app, page, url).map(EditorPolicy::webEmail))
+        // The same numbers mean something else for a number box.
+        val number = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS
+        for (type in listOf(text, text or InputType.TYPE_TEXT_VARIATION_PASSWORD, number)) assertFalse(EditorPolicy.address(type))
     }
 
     @Test

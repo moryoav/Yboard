@@ -14,15 +14,19 @@ object EditorPolicy {
         )
     }
 
-    fun url(inputType: Int): Boolean =
+    private fun isText(inputType: Int, vararg variations: Int): Boolean =
         inputType and InputType.TYPE_MASK_CLASS == InputType.TYPE_CLASS_TEXT &&
-            inputType and InputType.TYPE_MASK_VARIATION == InputType.TYPE_TEXT_VARIATION_URI
+            inputType and InputType.TYPE_MASK_VARIATION in variations
 
-    fun suggestions(inputType: Int): Boolean = glide(inputType) && !url(inputType) &&
-        inputType and InputType.TYPE_MASK_VARIATION !in setOf(
-            InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS,
-            InputType.TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS,
-        )
+    /** An email box on a web page. It takes nothing but an address, unlike To in a mail app, where you also look for names. */
+    fun webEmail(inputType: Int): Boolean = isText(inputType, InputType.TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS)
+
+    fun email(inputType: Int): Boolean = webEmail(inputType) || isText(inputType, InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS)
+
+    /** Email and web addresses: you can swipe here, but nothing is predicted or learned. */
+    fun address(inputType: Int): Boolean = email(inputType) || isText(inputType, InputType.TYPE_TEXT_VARIATION_URI)
+
+    fun suggestions(inputType: Int): Boolean = glide(inputType) && !address(inputType)
 
     fun personalized(inputType: Int, imeOptions: Int): Boolean = suggestions(inputType) &&
         imeOptions and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING == 0

@@ -125,6 +125,15 @@ class LocalPredictionTest {
         assertEquals("there", GlideRanking.rank(candidates, close, user, "in the last ").first())
     }
 
+    @Test fun howYouBeginMessagesDoesNotDecideANameInAnEmailBox() {
+        val user = UserWords.inMemory("he")
+        repeat(20) { user.next.record("", "היי") }
+        val candidates = listOf(SwipeDecoder.Candidate("חיים", 0.3f), SwipeDecoder.Candidate("היי", 0.3f))
+        val model = doubleArrayOf(-5.0, -6.0)
+        assertEquals("היי", GlideRanking.rank(candidates, model, user, "").first())
+        assertEquals("חיים", GlideRanking.rank(candidates, model, user, null).first())
+    }
+
     @Test fun aWordTypedOnceCanBeSwiped() {
         val user = UserWords.inMemory("en")
         assertFalse(user.swipeCandidates(emptyList(), 'k', true).any { it.word == "Kermon" })

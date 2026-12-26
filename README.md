@@ -39,7 +39,7 @@ A clean, customizable Android keyboard for English and Hebrew, styled after Gboa
 - **Learn my words** offers your own words from their second use and the words you usually write next. It also lets you swipe any word you typed once and learns where your finger usually stops short of a key. What it learns stays on the phone and out of Android's cloud backup, unless you save a `.yboard` file.
 - Dictionaries: Google's open-source Android keyboard (AOSP LatinIME) word lists, English +
   Hebrew, 60k words each, Apache-2.0 (`assets/dict/`, notices in `assets/licenses/`).
-- Swipe typing works in ordinary text editors even when an app requests no suggestions. Password and numeric fields retain their specialized behavior.
+- Swipe typing works in ordinary text editors even when an app requests no suggestions, and in email and web address boxes. Password and numeric fields retain their specialized behavior.
 - Swipe geometry supplies plausible words, then the local model ranks them using the whole message. Your own words and habits count too, general word frequencies do not. A rejected swipe guess is not learned as an accepted word.
 - Tap a suggestion while typing to accept it and insert a space. The local model supplies next-word predictions and prefix completions using the whole message.
 - Tap inside an earlier word in an editable draft to see replacements. Yboard replaces just that word when you pick a suggestion.

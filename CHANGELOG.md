@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.37.2
+
+- Added swipe typing to email boxes, for example to find a contact by name. Words come in small letters there, as in an address. Names you typed in other boxes are recognized too. Nothing is learned from email boxes.
+- After a swipe in an email box, the strip shows other words it could be, next to @gmail.com. Tap one to replace the word.
+- Improved swiping the first word of a message, in every box. It was misread more often than the words after it.
+
 ## 1.37.1
 
 - Added the language key 🌐 to email boxes, such as To in Gmail. They still open in English, and one tap switches to Hebrew, for example to find a contact by name.

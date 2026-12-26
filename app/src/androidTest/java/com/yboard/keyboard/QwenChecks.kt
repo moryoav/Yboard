@@ -133,6 +133,10 @@ internal object QwenChecks {
         check(com.yboard.keyboard.text.GlideRanking.rank(geometry, values).first() == "there") { "Language probability overwhelmed the gesture's clear detour" }
         report.put(JSONObject().put("rank", "I will be [there, three, the]").put("scores", JSONArray(values.toList())))
         checkPreparedRanking("I will be", candidates, values)
+        for ((start, other) in listOf("please" to "lease", "good" to "food")) {
+            val first = rank("", listOf(start, other))
+            check(first[0] > first[1]) { "The first word of a message was read as $other instead of $start" }
+        }
 
         val cancelled = CountDownLatch(1)
         var stale: Result<DoubleArray>? = null

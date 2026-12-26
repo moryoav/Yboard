@@ -263,6 +263,101 @@ internal class PredictionImeChecks(private val instrumentation: Instrumentation)
         } finally { onMain { Prefs.update { saved } } }
     }
 
+    /** Needs the downloaded model. Real touches on the letters, a made-up word as your own. */
+    fun checkEmailSwipes(): String {
+        val context = instrumentation.targetContext
+        Prefs.init(context)
+        val saved = Prefs.current
+        val own = UserWords.get(context, "en")
+        val word = "zorvikan"
+        val app = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS
+        val page = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS
+        val report = JSONObject()
+        fun swipe(word: String, expected: String) {
+            await("word list for $word") { keyboard().gestureTyping }
+            onMain { touchGlide(word) }
+            await("$expected after swiping $word") { draft() == expected && pendingSwipes() == 0 }
+        }
+        fun type(value: String) = onMain { value.forEach { ime.onKey(KeyDef(KeyType.CHAR, it.toString())) } }
+        try {
+            onMain {
+                FingerMap.clearAll(context)
+                own.forget(word)
+                own.record(word, 2, null)
+                // Hebrew is the keyboard's language: the box still reads English swipes.
+                Prefs.update { it.copy(language = "he", english = true, hebrew = true, emailHelpers = true, suggestions = true,
+                    swipeTyping = true, learnWords = true, autoCaps = false) }
+            }
+            launch("", app)
+            swipe("dana", "dana")
+            await("other words around the ending") { slots().getOrNull(1) == "@gmail.com" && slots()[0].isNotEmpty() }
+            check(slots().all { it == it.lowercase() && !it.endsWith("'s") }) { "Not as in an address: ${slots()}" }
+            val other = slots()[0]
+            report.put("dana", JSONArray(slots()))
+            onMain { ime.onSuggestion(0) }
+            await("another word in the same place, without a space") { draft() == other && "dana" in slots() }
+            onMain { ime.onKey(KeyDef(KeyType.BACKSPACE)) }
+            await("backspace takes the whole word") { draft().isEmpty() }
+            swipe("dana", "dana")
+            onMain { ime.onSuggestion(1) }
+            await("ending after a swipe") { draft() == "dana@gmail.com" }
+
+            launch("", app)
+            swipe("dana", "dana")
+            swipe("levi", "dana levi")
+            type("a")
+            await("a letter after a name starts the next one") { draft() == "dana levi a" }
+            launch("dana@example.com,", app)
+            swipe("levi", "dana@example.com, levi")
+            type(".")
+            swipe("dana", "dana@example.com, levi.dana")
+            type("7")
+            await("a digit stays with the address") { draft() == "dana@example.com, levi.dana7" }
+            onMain { ime.currentInputConnection.setSelection(0, draft().length) }
+            await("everything selected") { ime.currentInputConnection.getSelectedText(0)?.toString() == "dana@example.com, levi.dana7" }
+            swipe("levi", "levi")
+            launch("", app)
+            onMain { ime.onKey(KeyDef(KeyType.SHIFT)) }
+            swipe("dana", "Dana")
+
+            launch("", page)
+            swipe("dana", "dana")
+            swipe("levi", "danalevi")
+            type("a")
+            await("one address on a web page") { draft() == "danalevia" }
+
+            launch("", app)
+            swipe(word, word)
+            onMain { ime.onKey(KeyDef(KeyType.SPACE, " ")) }
+            await("space after the own word") { draft() == "$word " }
+            onMain {
+                check(own.count(word) == 2) { "Learned a word in an email box" }
+                check(context.getSharedPreferences("yboard_finger", Context.MODE_PRIVATE).all.isEmpty()) { "Learned a swipe in an email box" }
+            }
+            launch("", app, options = EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING)
+            onMain { touchGlide(word) }
+            await("private box finished") { pendingSwipes() == 0 }
+            onMain { check(word !in draft()) { "Used an own word in a private box" } }
+
+            launch("", app)
+            onMain { ime.onKey(keyboard().layoutDef.rows.last().keys.single { it.type == KeyType.GLOBE }) }
+            swipe("דנה", "דנה")
+            await("other Hebrew words around the name") { slots().getOrNull(1) == "דנה" && slots()[0].isNotEmpty() }
+            report.put("דנה", JSONArray(slots()))
+            swipe("לוי", "דנה לוי")
+            onMain { Prefs.update { it.copy(suggestions = false) } }
+            await("no other words with suggestions off") { slots().all { it.isEmpty() } }
+            onMain { Prefs.update { it.copy(suggestions = true, swipeTyping = false) }; check(!keyboard().gestureTyping) }
+            return report.put("passed", "English and Hebrew names, spaces, addresses, another word, endings, own words used and not learned").toString()
+        } finally {
+            onMain {
+                own.forget(word)
+                FingerMap.clearAll(context)
+                Prefs.update { saved }
+            }
+        }
+    }
+
     fun checkAdaptivePredictions(): String {
         val context = instrumentation.targetContext
         Prefs.init(context)

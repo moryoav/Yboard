@@ -26,9 +26,9 @@ object GlideRanking {
         return (if (regularBest.isFinite()) regularBest else best) + SHAPE_WINDOW
     }
 
-    /** Best first. [before] is the text in front of the swiped word. */
+    /** Best first. [before] is the text in front of the swiped word, or null where it isn't part of a message. */
     fun rank(
-        candidates: List<SwipeDecoder.Candidate>, logProbabilities: DoubleArray, user: UserWords? = null, before: String = "",
+        candidates: List<SwipeDecoder.Candidate>, logProbabilities: DoubleArray, user: UserWords? = null, before: String? = "",
     ): List<String> {
         require(candidates.size == logProbabilities.size)
         val cutoff = shapeCutoff(candidates)

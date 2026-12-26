@@ -25,6 +25,7 @@ import android.view.inputmethod.ExtractedTextRequest
 import android.view.inputmethod.InputConnection
 import com.yboard.keyboard.text.EmojiText
 import com.yboard.keyboard.text.EditorPolicy
+import com.yboard.keyboard.text.EmailHelper
 import com.yboard.keyboard.settings.AiFeature
 import com.yboard.keyboard.text.MyWords
 import android.view.inputmethod.InlineSuggestion
@@ -127,9 +128,11 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
     private var enginePersonalized = false
     private var suggestionsAllowed = false
     private var learningAllowed = false
+    /** Email boxes use your own words and finger map to read swipes, such as names, but nothing is learned there. */
+    private var ownWordsAllowed = false
     private var predictionFieldActive = false
     private val wordLearning = WordLearning { word, amount, before ->
-        personalWords(MyWords.languageOf(word))?.record(word, amount, before)
+        if (learningAllowed) personalWords(MyWords.languageOf(word))?.record(word, amount, before) else null
     }
 
     /** Editor actions associated with suggestion indices ("" = empty slot). */
@@ -138,8 +141,8 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
     private var typedSlot = -1
     /** The strip slot holding an emoji suggestion, or -1. */
     private var emojiSlot = -1
-    /** In an email box: what each strip slot types (null = empty). */
-    private var emailChips: List<com.yboard.keyboard.text.EmailHelper.Chip?> = emptyList()
+    /** In an email box: the ending each strip slot types (null = none). */
+    private var emailChips: List<EmailHelper.Chip?> = emptyList()
     private var emailField = false
     /** Email boxes start in English. 🌐 changes that for the app's email boxes, until you use another box or app. */
     private var emailLanguage = "en"
@@ -153,9 +156,11 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
     private class SwipePath(val map: FingerMap?, val points: List<Pt>, val keys: Map<Char, Pt>, val keyWidth: Float) {
         fun kept(word: String) { map?.learn(word, points, keys, keyWidth) }
     }
-    private class SwipeCommit(
+    private data class SwipeCommit(
         val word: String, val alternatives: List<String>, val cursor: Int?, val before: String, val path: SwipePath,
-    )
+    ) {
+        val others get() = alternatives.filter { it != word }
+    }
     private data class RecentSwipe(val word: String, val before: String, val offset: Int?, val alternatives: List<String>)
     private val recentSwipes = ArrayDeque<RecentSwipe>()
     private var lastSwipe: SwipeCommit? = null
@@ -362,14 +367,12 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
         mode = baseMode
         shift = ShiftState.OFF
         suggestionsAllowed = fieldAllowsSuggestions(info)
-        emailField = (info.inputType and InputType.TYPE_MASK_CLASS) == InputType.TYPE_CLASS_TEXT &&
-            (info.inputType and InputType.TYPE_MASK_VARIATION).let {
-                it == InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS || it == InputType.TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS
-            }
+        emailField = EditorPolicy.email(info.inputType)
         if (!emailField || !sameApp) emailLanguage = "en"
         LocalQwen.warmUp(this)
-        learningAllowed = suggestionsAllowed &&
+        ownWordsAllowed = (suggestionsAllowed || emailField) &&
             (info.imeOptions and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING) == 0
+        learningAllowed = suggestionsAllowed && ownWordsAllowed
         if (!learningAllowed) wordLearning.clear()
         predictionFieldActive = true
         traceViewActive = true
@@ -380,7 +383,7 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
         clearReplacementSession()
         rejected.clear()
         root?.keyboard?.enterType = enterTypeFor(info)
-        ensureDictionary(settings.activeLanguage)
+        ensureDictionary(layoutLanguage())
         rebuildEngine()
         refreshLayout()
         updateAutoShift()
@@ -572,26 +575,26 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
             main.post {
                 loading.remove(lang)
                 dictionaries[lang] = d
-                if (lang == settings.activeLanguage) {
+                if (lang == layoutLanguage()) {
                     engineLanguage = ""
                     rebuildEngine()
                 }
                 val replacingThisLanguage = replacement?.language == lang
                 if (replacingThisLanguage) replacement = null
-                if (lang == settings.activeLanguage || replacingThisLanguage) updateSuggestions()
+                if (lang == layoutLanguage() || replacingThisLanguage) updateSuggestions()
             }
         }
     }
 
     private fun rebuildEngine() {
-        val lang = settings.activeLanguage
-        val personalized = settings.learnWords && learningAllowed
+        val lang = layoutLanguage()
+        val personalized = settings.learnWords && ownWordsAllowed
         if (lang == engineLanguage && personalized == enginePersonalized && decoder != null) { updateGesture(); return }
         val dict = dictionaries[lang]
         val user = UserWords.get(this, lang)
         decoder = dict?.let { d ->
             SwipeDecoder { c ->
-                user.swipeCandidates(d.startingWith(c), c, settings.learnWords && learningAllowed)
+                user.swipeCandidates(d.startingWith(c), c, settings.learnWords && ownWordsAllowed)
             }
         }
         engineLanguage = if (dict != null) lang else ""
@@ -619,10 +622,10 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
         return !after.isNullOrEmpty() && after[0].isLetter()
     }
 
-    private fun userWords() = UserWords.get(this, settings.activeLanguage)
+    private fun userWords() = UserWords.get(this, layoutLanguage())
 
-    private fun personalWords(language: String = settings.activeLanguage) =
-        if (settings.learnWords && learningAllowed) UserWords.get(this, language) else null
+    private fun personalWords(language: String = layoutLanguage()) =
+        if (settings.learnWords && ownWordsAllowed) UserWords.get(this, language) else null
 
     private fun spellingSuggester(language: String): Suggester? {
         val dictionary = dictionaries[language] ?: return null
@@ -724,11 +727,15 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
     private fun glideAllowed(): Boolean {
         val info = editorInfo ?: return false
         return settings.swipeTyping && EditorPolicy.glide(info.inputType) &&
-            (localAllowed() || EditorPolicy.url(info.inputType) && typingContextActive())
+            (localAllowed() || EditorPolicy.address(info.inputType) && typingContextActive())
     }
 
     private fun glideTarget(connection: InputConnection) =
-        editorTarget(connection, allowSelection = editorInfo?.let { EditorPolicy.url(it.inputType) } == true)
+        editorTarget(connection, allowSelection = editorInfo?.let { EditorPolicy.address(it.inputType) } == true)
+
+    /** In an email box, a swipe or the letter after one can go on with the address instead of starting a new word. */
+    private fun sameAddress(last: Char, next: Char): Boolean = emailField &&
+        EmailHelper.sameAddress(last, next, webPage = editorInfo?.let { EditorPolicy.webEmail(it.inputType) } == true)
 
     private fun localInput(): SentenceContext.Input? {
         if (selStart != selEnd || selEnd < 0) return null
@@ -748,7 +755,7 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
         val model = modelWords(input)
         if (input.prefix.isNotEmpty()) return renderTypingSuggestions(input.prefix, input.before, model)
         val words = if (model.isEmpty()) emptyList() else
-            Suggester.completions("", model, dictionaries[settings.activeLanguage], personalWords(), input.before)
+            Suggester.completions("", model, dictionaries[layoutLanguage()], personalWords(), input.before)
         val prediction = qwenResult?.takeIf { qwenInput == input }
         val mark = prediction?.let { PredictedPunctuation.best(input.before, it.candidates, it.punctuation) }
             ?.takeIf { PredictedPunctuation.canInsertBefore(currentInputConnection?.getTextAfterCursor(1, 0)?.firstOrNull()) }
@@ -758,7 +765,7 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
     private fun renderTypingSuggestions(prefix: String, before: String, model: List<ScoredWord> = emptyList()): Boolean {
         val suggester = if (prefix.isNotEmpty() && before.getOrNull(before.length - prefix.length - 1)?.isDigit() != true)
             spellingSuggester(MyWords.languageOf(prefix)) else null
-        val words = Suggester.completions(prefix, model, dictionaries[settings.activeLanguage], personalWords(), before.dropLast(prefix.length))
+        val words = Suggester.completions(prefix, model, dictionaries[layoutLanguage()], personalWords(), before.dropLast(prefix.length))
         val listed = suggester?.dictionaryCompletions(prefix).orEmpty()
         val completions = if (words.any { it.length > prefix.length }) (words + listed).distinctBy(Dictionary::normalize)
             else listed.ifEmpty { words }
@@ -780,7 +787,7 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
         }
         val nextWord = source == "next_word"
         val cased = words.take(if (nextWord) 6 else 3).map { word ->
-            if (prefix.isEmpty() && shift != ShiftState.OFF && settings.activeLanguage == "en")
+            if (prefix.isEmpty() && shift != ShiftState.OFF && layoutLanguage() == "en")
                 word.replaceFirstChar { it.uppercaseChar() }
             else word
         }
@@ -805,7 +812,7 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
         if (requested?.sameWord(input) == true && input.prefix.startsWith(requested.prefix, true)) return
         val prior = qwenInput
         if (prior?.sameWord(input) == true && input.prefix.startsWith(prior.prefix, true) &&
-            Suggester.completions(input.prefix, modelWords(input), dictionaries[settings.activeLanguage])
+            Suggester.completions(input.prefix, modelWords(input), dictionaries[layoutLanguage()])
                 .any { it.length > input.prefix.length }) return
         if (prior == input) return
         if (failedInput == input && SystemClock.elapsedRealtime() < retryAfter) return
@@ -862,7 +869,7 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
 
     /** How your finger moves depends on the language, one or two hands, and an upright or wide screen. */
     private fun fingerMap(): FingerMap? {
-        if (!settings.learnWords || !learningAllowed) return null
+        if (!settings.learnWords || !ownWordsAllowed) return null
         val wide = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
         return FingerMap.get(this, "${layoutLanguage()} ${settings.oneHanded} ${if (wide) "wide" else "upright"}")
     }
@@ -895,14 +902,20 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
         traceStrip("cleared", emptyList(), -1)
     }
 
-    /** Email boxes: common endings in the strip. */
+    /** Email boxes: common endings in the strip. Right after a swipe, the best ending between the other words it could be. */
     private fun showEmailChips() {
-        val before = currentInputConnection?.getTextBeforeCursor(80, 0)?.toString() ?: ""
-        val chips = com.yboard.keyboard.text.EmailHelper.chips(com.yboard.keyboard.text.EmailHelper.token(before))
-        if (chips.all { it == null }) { clearStrip(); return }
+        val token = EmailHelper.token(currentInputConnection?.getTextBeforeCursor(80, 0)?.toString() ?: "")
+        var chips = if (emailLayout()) EmailHelper.chips(token) else listOf(null, null, null)
+        var words = chips.map { it?.text ?: "" }
+        val swipe = lastSwipe?.takeIf { swipeWordBeforeCursor() }
+        if (swipe != null && swipe.others.isNotEmpty() && settings.suggestions && '@' !in token) {
+            chips = listOf(null, chips[1], null)
+            words = listOf(swipe.others[0], chips[1]?.text ?: swipe.word, swipe.others.getOrElse(1) { "" })
+        }
+        if (words.all { it.isEmpty() }) { clearStrip(); return }
         currentWord = ""
         typedSlot = -1
-        showStrip(chips.map { it?.text ?: "" }, 1, "email")
+        showStrip(words, 1, "email")
         emailChips = chips
     }
 
@@ -922,16 +935,15 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
 
     private fun updateSuggestionsNow() {
         if (voice?.isActive == true || sprinkleNote()) { cancelAiPredictions(); return }
-        if (emailLayout() && emojiSearchBar == null && selStart == selEnd) { cancelAiPredictions(); showEmailChips(); return }
+        if (emailField && emojiSearchBar == null && selStart == selEnd) { cancelAiPredictions(); showEmailChips(); return }
         if (!localAllowed()) { cancelAiPredictions(); clearStrip(); return }
         val insideWord = cursorInsideWord()
         if ((insideWord || revisitWordEnd == selEnd && selEnd >= 0) && showWordReplacement()) return
         if (!settings.suggestions) { cancelAiPredictions(); clearStrip(); return }
         if (swipeWordBeforeCursor()) {
             val swipe = lastSwipe!!
-            val alternatives = swipe.alternatives.filter { it != swipe.word }
             currentWord = ""
-            showStrip(listOf(alternatives.getOrElse(0) { "" }, swipe.word, alternatives.getOrElse(1) { "" }), 1, "glide")
+            showStrip(listOf(swipe.others.getOrElse(0) { "" }, swipe.word, swipe.others.getOrElse(1) { "" }), 1, "glide")
             return
         }
         lastSwipe = null
@@ -1110,7 +1122,8 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
         dismissClipboardOffer()
         lastAutoCorrect = null
         val ic = traceConnection(currentInputConnection ?: return, "typing")
-        val prependSpace = text.firstOrNull()?.isLetterOrDigit() == true && swipeWordBeforeCursor()
+        val prependSpace = text.firstOrNull()?.isLetterOrDigit() == true && swipeWordBeforeCursor() &&
+            !sameAddress(lastSwipe!!.word.last(), text.first())
         val replacedSpace = replaceSuggestionSpace(ic, text)
         if (!replacedSpace) {
             val target = learningTarget(ic, captureNewWord = text in PUNCTUATION)
@@ -1246,7 +1259,9 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
         mode = Mode.LETTERS
         if (emailLayout()) emailLanguage = next
         Prefs.update { it.copy(language = next) }
-        refreshLayout() // For when only the email box's language changed.
+        // For when only the email box's language changed.
+        rebuildEngine()
+        refreshLayout()
         if (next != "en") setShift(ShiftState.OFF) else updateAutoShift()
         if (emojiSearchBar != null) refreshEmojiSearch()
     }
@@ -1546,9 +1561,11 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
         wordLearning.confirm(target.start, word, 2, target.editor.before.dropLast(target.span.left))
     }
 
-    private fun swipeContext(before: String, cursor: Int): String =
-        if (before.lastOrNull()?.isWhitespace() == false) SentenceContext.capture("$before ", cursor + 1).context
-        else SentenceContext.capture(before, cursor).context
+    private fun swipeContext(before: String, cursor: Int): String {
+        val text = if (before.lastOrNull()?.isWhitespace() == false)
+            SentenceContext.capture("$before ", cursor + 1) else SentenceContext.capture(before, cursor)
+        return if (emailField) EmailHelper.hint(layoutLanguage()) + text.context else text.context
+    }
 
     private fun recognizeNextSwipe(preparation: PreparedSwipe? = null) {
         val swipe = pendingSwipes.first()
@@ -1584,7 +1601,9 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
                 return@rank
             }
             pendingSwipes.removeFirst()
-            val ranked = result.getOrNull()?.let { GlideRanking.rank(candidates, it, personalWords(), before) }.orEmpty()
+            // How you begin or go on with a message says nothing about a name in an email box.
+            val message = before.takeUnless { emailField }
+            val ranked = result.getOrNull()?.let { GlideRanking.rank(candidates, it, personalWords(), message) }.orEmpty()
             trace?.event("glide_ranked") {
                 put("gestureId", swipe.traceId)
                 put("elapsedMs", SystemClock.elapsedRealtime() - started)
@@ -1614,14 +1633,16 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
                 ShiftState.ON -> word.replaceFirstChar { it.uppercaseChar() }
                 ShiftState.OFF -> capitalizePronoun(word)
             }
-            val alternatives = ranked.map(::cased).distinct()
+            val words = if (emailField) ranked.map(EmailHelper::plain) else ranked
+            val alternatives = words.map(::cased).distinct()
             val word = alternatives.first()
             // The swipe also finishes a word that was typed right before it.
             val typed = if (lastSwipe == null) PredictionContext.prefix(before) else ""
             acceptSwipe()
             lastAutoCorrect = null
-            val space = if (target.selected.isEmpty() &&
-                before.lastOrNull()?.let { it.isLetterOrDigit() || it in ".,!?:;" } == true) " " else ""
+            val last = before.lastOrNull()
+            val space = if (target.selected.isEmpty() && last != null && (last.isLetterOrDigit() || last in ".,!?:;") &&
+                !sameAddress(last, word.first())) " " else ""
             suggestionSpace = null
             val insert = space + word
             val observed = traceConnection(connection, "glide", swipe.traceId)
@@ -1659,7 +1680,7 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
                 val others = alternatives.drop(1)
                 showStrip(listOf(others.getOrElse(0) { "" }, word, others.getOrElse(1) { "" }), 1, "glide")
             } else {
-                clearStrip()
+                updateSuggestions()
             }
         }
     }
@@ -1758,6 +1779,15 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
         }
         val ls = lastSwipe
         val target = learningTarget(ic, captureNewWord = true)
+        if (ls != null && emailField && word != ls.word && swipeWordBeforeCursor()) {
+            // An address can go on right after it: no space, and it's still the word you swiped.
+            ic.beginBatchEdit()
+            if (ic.deleteSurroundingText(ls.word.length, 0) && ic.commitText(word, 1))
+                lastSwipe = ls.copy(word = word, cursor = ls.cursor?.plus(word.length - ls.word.length))
+            ic.endBatchEdit()
+            updateSuggestions()
+            return
+        }
         if (ls != null && swipeWordBeforeCursor()) {
             // A tap accepts the word and advances the strip to next-word predictions.
             ic.beginBatchEdit()
@@ -1846,7 +1876,7 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
         if (word in PredictedPunctuation.marks) return
         typingTrace()?.event("suggestion_long_pressed") { put("index", index); put("word", word) }
         val norm = Dictionary.normalize(word)
-        val inDict = dictionaries[settings.activeLanguage]?.contains(norm) == true
+        val inDict = dictionaries[layoutLanguage()]?.contains(norm) == true
         if (userWords().isMine(norm)) {
             Toast.makeText(this, "“$word” is in My words. Remove it in Yboard → Words → My words", Toast.LENGTH_SHORT).show()
             return
