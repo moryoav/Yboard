@@ -22,9 +22,9 @@ import com.yboard.keyboard.settings.KeyboardTheme
 import kotlin.math.roundToInt
 
 /**
- * "Passwords & codes": asks Android's autofill service (Google, a password manager) for
- * logins and codes from texts, styled like Yboard's keys. Android draws the chips itself
- * and fills the field when one is tapped, so the passwords never pass through Yboard.
+ * "Form filling": asks Android's autofill service (Google, a password manager) for names,
+ * addresses, cards, logins and codes from texts, styled like Yboard's keys. Android draws the
+ * chips itself and fills the form when one is tapped, so the passwords never pass through Yboard.
  */
 @RequiresApi(Build.VERSION_CODES.R)
 object AutofillChips {

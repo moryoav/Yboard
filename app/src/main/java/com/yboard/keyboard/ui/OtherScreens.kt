@@ -119,7 +119,7 @@ fun TypingScreen(settings: YboardSettings, onBack: () -> Unit, onTrail: () -> Un
             ) { v -> Prefs.update { it.copy(longPressDelay = (v / 10).roundToInt() * 10) } }
             HintText("Long-press a letter for accents (é, ñ…) or numbers, the period for punctuation, and the comma for emoji.")
         }
-        EmailAndPasswordsSection(settings)
+        EmailAndFormsSection(settings)
     }
 }
 

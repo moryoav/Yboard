@@ -6,6 +6,7 @@ import androidx.core.content.edit
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import org.json.JSONArray
+import org.json.JSONObject
 import java.util.concurrent.CopyOnWriteArraySet
 
 /**
@@ -36,6 +37,11 @@ object Prefs {
         // Up to 1.36.0 the clipboard history was in the settings file. It goes from there only once it is saved.
         prefs.getString(KEY_CLIPS, null)?.let { old ->
             if (copied.edit().putString(KEY_CLIPS, old).commit()) prefs.edit { remove(KEY_CLIPS) }
+        }
+        // Up to 1.36.1 your email address was in the settings.
+        prefs.getString(KEY_SETTINGS, null)?.takeIf { "\"myEmail\"" in it }?.let { old ->
+            runCatching { JSONObject(old).apply { remove("myEmail") }.toString() }
+                .onSuccess { prefs.edit { putString(KEY_SETTINGS, it) } }
         }
         sp = prefs
         clipsFile = copied

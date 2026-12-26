@@ -2,6 +2,7 @@ package com.yboard.keyboard
 
 import android.app.Activity
 import android.app.Instrumentation
+import android.graphics.Rect
 import android.net.Uri
 import android.os.Bundle
 import android.os.SystemClock
@@ -190,6 +191,26 @@ class KeyboardSmokeInstrumentation : Instrumentation() {
         check(root.toolbar.visibility == View.GONE && root.autofillBar.visibility == View.VISIBLE)
         check(login.width == 224 && login.height == 72) { "Scrolling chip measured ${login.width} × ${login.height}" }
         check(pinned.width == 90 && pinned.height == 72) { "Pinned chip measured ${pinned.width} × ${pinned.height}" }
+
+        // Android draws the chips above the keyboard, so long ones have to end before the pinned one, also after scrolling.
+        val long = List(4) { chip(500, 72) }
+        root.showAutofill(long, listOf(pinned))
+        layout()
+        val row = long[0].parent as View
+        val scroll = row.parent as View
+        fun visible(chip: View): IntRange? {
+            val x = row.left + chip.left - scroll.scrollX
+            val cut = Rect(chip.clipBounds)
+            return if (cut.intersect(0, 0, chip.width, chip.height)) x + cut.left..x + cut.right else null
+        }
+        for (x in listOf(0, 250, 1100, 9999)) {
+            scroll.scrollTo(x, 0)
+            val seen = long.mapNotNull(::visible)
+            check(seen.isNotEmpty() && seen.all { it.first >= 0 && it.last <= scroll.width }) { "At $x the chips cover $seen of ${scroll.width}" }
+            check(seen.maxOf { it.last } == scroll.width || x == 9999) { "At $x the chips are cut too early: $seen of ${scroll.width}" }
+        }
+        val gap = (pinned.parent as View).left - scroll.right
+        check(gap > 0) { "A cut chip touches the pinned one" }
 
         root.showAutofill(listOf(chip(0, 72), chip(224, 72).apply { visibility = View.INVISIBLE }), listOf(chip(90, 0)))
         layout()

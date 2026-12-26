@@ -1,6 +1,7 @@
 package com.yboard.keyboard.keyboard
 
 import android.content.Context
+import android.graphics.Rect
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -9,8 +10,8 @@ import android.widget.LinearLayout
 import kotlin.math.roundToInt
 
 /**
- * The strip of logins and codes from the phone's autofill service (password manager, codes
- * from texts). It takes the toolbar's place while there's something to offer. The chips are
+ * The strip of suggestions for forms from the phone's autofill service (Google, a password
+ * manager). It takes the toolbar's place while there's something to offer. The chips are
  * drawn by Android itself, so Yboard never sees the passwords.
  */
 class AutofillBar(context: Context) : LinearLayout(context) {
@@ -39,6 +40,7 @@ class AutofillBar(context: Context) : LinearLayout(context) {
         setPadding(dp(8f), 0, dp(4f), 0)
         addView(scroll, LayoutParams(0, LayoutParams.MATCH_PARENT, 1f))
         addView(pinnedRow, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.MATCH_PARENT))
+        scroll.setOnScrollChangeListener { _, _, _, _, _ -> cutChips() }
     }
 
     val hasChips: Boolean get() = row.childCount + pinnedRow.childCount > 0
@@ -58,7 +60,25 @@ class AutofillBar(context: Context) : LinearLayout(context) {
         }
         addChips(row, chips)
         addChips(pinnedRow, pinned)
+        (pinnedRow.layoutParams as LayoutParams).leftMargin = if (pinnedRow.childCount > 0) dp(6f) else 0
         scroll.scrollTo(0, 0)
+    }
+
+    /**
+     * Android draws the chips above this window, so the scroll view can't cut them off at its ends and long ones would run
+     * under the pinned chips. Each chip gets the visible part of the row to cut itself, seen from its own corner.
+     */
+    private fun cutChips() {
+        for (i in 0 until row.childCount) {
+            val chip = row.getChildAt(i)
+            val left = scroll.scrollX - row.left - chip.left
+            chip.clipBounds = Rect(left, 0, left + scroll.width, chip.height)
+        }
+    }
+
+    override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
+        super.onLayout(changed, l, t, r, b)
+        cutChips()
     }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {

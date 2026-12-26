@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.37.0
+
+- Removed the Your email field. Google or your password manager already offers your address in email boxes, and Yboard's own never showed next to theirs. The saved address is deleted. The @ and .com keys and endings like @gmail.com stay.
+- Renamed the switch Passwords & codes to Form filling, because it also covers names, addresses, phone numbers and cards. The section around it is called Email & forms now.
+- Fixed form suggestions that sometimes didn't appear until you tapped another field.
+- Fixed long form suggestions running under the symbol at the right end of the strip.
+- Fixed form suggestions missing in address boxes with several lines after you had used another field of the form.
+
 ## 1.36.1
 
 - Took the clipboard history out of Android's own backup and out of transfers to a new phone, because copied text is often private. Your history on this phone is kept. Android deletes the older backup when it makes the next one.

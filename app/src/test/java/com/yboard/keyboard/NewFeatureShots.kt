@@ -106,11 +106,6 @@ class NewFeatureShots {
 
     @Test fun hebrewToolbar() = paparazzi.snapshot(board(YboardSettings(theme = ThemePresets.dark, language = "he")))
 
-    @Test fun emailKeyboard() = paparazzi.snapshot(board(YboardSettings(theme = ThemePresets.dark)) {
-        it.keyboard.setLayout(Layouts.build(Mode.LETTERS, "en", numberRow = false, multiLang = false, email = true))
-        it.toolbar.setSuggestions(listOf("@gmail.com", "dana.levi@gmail.com", ""), 1)
-    })
-
     @Test fun emailKeyboardDomains() = paparazzi.snapshot(board(YboardSettings(theme = ThemePresets.light)) {
         it.keyboard.setLayout(Layouts.build(Mode.LETTERS, "en", numberRow = false, multiLang = false, email = true))
         it.toolbar.setSuggestions(listOf("@walla.co.il", "@gmail.com", "@hotmail.com"), 1)
@@ -118,7 +113,6 @@ class NewFeatureShots {
 
     @Test fun emailKeyboardEmptyBox() = paparazzi.snapshot(board(YboardSettings(theme = ThemePresets.midnight)) {
         it.keyboard.setLayout(Layouts.build(Mode.LETTERS, "en", numberRow = false, multiLang = false, email = true))
-        it.toolbar.setSuggestions(listOf("", "dana.levi@gmail.com", ""), 1)
     })
 
     /** The tallest keys, the largest letters and the narrow one-handed keyboard: every word still fits its key. */

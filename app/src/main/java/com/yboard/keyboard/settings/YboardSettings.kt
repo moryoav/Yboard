@@ -187,11 +187,9 @@ data class YboardSettings(
     /** AI next-word predictions (OpenAI, opt-in). */
     val aiPredictions: Boolean = false,
     val aiModels: AiModels = AiModels(),
-    /** @ and .com keys and address suggestions in email boxes. */
+    /** @ and .com keys, and endings like @gmail.com in email boxes. */
     val emailHelpers: Boolean = true,
-    /** Your own email, offered in email boxes. */
-    val myEmail: String = "",
-    /** Logins from your password manager and codes from texts, in the strip (Android 11+). */
+    /** Names, addresses, cards, logins and codes from the phone's autofill service, in the strip (Android 11+). */
     val autofillChips: Boolean = true,
 ) {
     /** Languages to tell the speech model to expect. */
@@ -254,7 +252,7 @@ data class YboardSettings(
         put("myWordPairs", JSONArray().apply { myWordPairs.forEach { (e, h) -> put(JSONArray().put(e).put(h)) } })
         put("aiPredictions", aiPredictions)
         put("aiModels", aiModels.toJson())
-        put("emailHelpers", emailHelpers); put("myEmail", myEmail); put("autofillChips", autofillChips)
+        put("emailHelpers", emailHelpers); put("autofillChips", autofillChips)
         put("styleRev", STYLE_REV)
     }.toString()
 
@@ -333,7 +331,6 @@ data class YboardSettings(
                     aiPredictions = o.optBoolean("aiPredictions", d.aiPredictions),
                     aiModels = AiModels.fromJson(o.optJSONObject("aiModels")),
                     emailHelpers = o.optBoolean("emailHelpers", d.emailHelpers),
-                    myEmail = o.optString("myEmail", d.myEmail),
                     autofillChips = o.optBoolean("autofillChips", d.autofillChips),
                 )
             } catch (e: Exception) {

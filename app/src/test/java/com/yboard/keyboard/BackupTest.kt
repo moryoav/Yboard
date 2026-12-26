@@ -20,7 +20,7 @@ class BackupTest {
     private val backup = Backup(
         settings = YboardSettings(
             theme = photoTheme, savedThemes = listOf(photoTheme, ThemePresets.aurora), heightScale = 1.2f, hebrew = false,
-            myWords = listOf("Zorblax", "שקשוקה"), myEmail = "test@example.com", shortcuts = listOf("brb" to "Be right back!"),
+            myWords = listOf("Zorblax", "שקשוקה"), shortcuts = listOf("brb" to "Be right back!"),
         ),
         photos = mapOf("bg_1.jpg" to Random(1).nextBytes(100_000)),
         recentEmoji = listOf("🦔", "🍕"),
@@ -51,7 +51,7 @@ class BackupTest {
 
     @Test fun nothingCanBeReadWithoutThePassword() {
         val text = locked.bytes.toString(Charsets.ISO_8859_1)
-        for (secret in listOf("sk-test", "example.com", "orblax", "settings", "backup.json", "bg_1"))
+        for (secret in listOf("sk-test", "orblax", "settings", "backup.json", "bg_1"))
             assertFalse(secret, secret in text)
         // The same content never looks the same twice.
         val again = BackupFile.lock(backup, PASSWORD, DATE).bytes

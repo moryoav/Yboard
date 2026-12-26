@@ -27,6 +27,7 @@ import com.yboard.keyboard.text.EmojiText
 import com.yboard.keyboard.text.EditorPolicy
 import com.yboard.keyboard.settings.AiFeature
 import com.yboard.keyboard.text.MyWords
+import android.view.inputmethod.InlineSuggestion
 import android.view.inputmethod.InlineSuggestionsRequest
 import android.view.inputmethod.InlineSuggestionsResponse
 import androidx.annotation.RequiresApi
@@ -422,18 +423,20 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
         clearAutofill()
     }
 
-    // ------------------------------------------------- passwords & codes (autofill)
+    // ------------------------------------------------- form filling (autofill)
 
-    private var autofillRound = 0
+    /** The current ones. Android only holds on to them weakly: without this, a memory clean-up loses them before they're drawn. */
+    private var autofillSuggestions: List<InlineSuggestion> = emptyList()
 
     private fun clearAutofill() {
-        autofillRound++
+        autofillSuggestions = emptyList()
         root?.showAutofill(emptyList(), emptyList())
     }
 
-    private fun canShowInlineAutofill(): Boolean = settings.autofillChips &&
+    /** [offered]: Android sent a real suggestion, not only a pinned symbol. */
+    private fun canShowInlineAutofill(offered: Boolean = false): Boolean = settings.autofillChips &&
         voice?.isActive != true && currentInputEditorInfo?.let {
-            EditorPolicy.inlineAutofill(it.inputType, it.imeOptions)
+            EditorPolicy.inlineAutofill(it.inputType, it.imeOptions, offered)
         } == true
 
     /** Android asks which chips the keyboard can show; Yboard asks for ones styled like its keys. */
@@ -448,22 +451,23 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
         }
     }
 
-    /** Logins / codes arrived (or an empty list: hide them). */
+    /** Suggestions arrived (or an empty list: hide them). */
     @RequiresApi(Build.VERSION_CODES.R)
     override fun onInlineSuggestionsResponse(response: InlineSuggestionsResponse): Boolean {
-        if (!canShowInlineAutofill()) {
+        val list = response.inlineSuggestions
+        val offered = list.any { !it.info.isPinned }
+        if (!canShowInlineAutofill(offered)) {
             clearAutofill()
             return false
         }
-        val round = ++autofillRound
-        val list = response.inlineSuggestions
+        autofillSuggestions = list
         android.util.Log.i("YboardAutofill", "autofill chips: ${list.size}")
         if (list.isEmpty()) {
             root?.showAutofill(emptyList(), emptyList())
             return true
         }
         AutofillChips.inflate(this, list) { chips, pinned ->
-            if (round == autofillRound && canShowInlineAutofill()) root?.showAutofill(chips, pinned)
+            if (list === autofillSuggestions && canShowInlineAutofill(offered)) root?.showAutofill(chips, pinned)
         }
         return true
     }
@@ -888,10 +892,10 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
         traceStrip("cleared", emptyList(), -1)
     }
 
-    /** Email boxes: your address and common endings in the strip. */
+    /** Email boxes: common endings in the strip. */
     private fun showEmailChips() {
         val before = currentInputConnection?.getTextBeforeCursor(80, 0)?.toString() ?: ""
-        val chips = com.yboard.keyboard.text.EmailHelper.chips(com.yboard.keyboard.text.EmailHelper.token(before), settings.myEmail)
+        val chips = com.yboard.keyboard.text.EmailHelper.chips(com.yboard.keyboard.text.EmailHelper.token(before))
         if (chips.all { it == null }) { clearStrip(); return }
         currentWord = ""
         typedSlot = -1

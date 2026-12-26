@@ -30,7 +30,7 @@ private const val THEME_FADE_MS = 380L
 class KeyboardRootView(context: Context, private val preview: Boolean) : LinearLayout(context) {
 
     val toolbar = ToolbarView(context)
-    /** Logins and codes from autofill, shown instead of the toolbar while there are some. */
+    /** Suggestions for forms from autofill, shown instead of the toolbar while there are some. */
     val autofillBar = AutofillBar(context)
     val keyboard = KeyboardView(context)
     private val content = FrameLayout(context)
@@ -225,7 +225,7 @@ class KeyboardRootView(context: Context, private val preview: Boolean) : LinearL
         updateTopBar()
     }
 
-    /** Shows logins / codes from autofill in place of the toolbar (empty lists = back to the toolbar). */
+    /** Shows suggestions for forms from autofill in place of the toolbar (empty lists = back to the toolbar). */
     fun showAutofill(chips: List<View>, pinned: List<View>) {
         autofillBar.setChips(chips, pinned)
         updateTopBar()

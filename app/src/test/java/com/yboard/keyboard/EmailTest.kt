@@ -6,14 +6,13 @@ import com.yboard.keyboard.keyboard.Mode
 import com.yboard.keyboard.settings.YboardSettings
 import com.yboard.keyboard.text.EmailHelper
 import com.yboard.keyboard.text.EmailHelper.Chip
+import com.yboard.keyboard.ui.SettingsIndex
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class EmailTest {
-
-    private val mine = "dana.levi@gmail.com"
 
     @Test
     fun addressBeingTyped() {
@@ -23,25 +22,20 @@ class EmailTest {
     }
 
     @Test
-    fun yourEmailInTheStrip() {
-        // Empty box: your address, ready in one tap.
-        assertEquals(listOf(null, Chip(mine), null), EmailHelper.chips("", mine))
-        assertEquals(listOf(null, null, null), EmailHelper.chips("", ""))
-        // Typing its start: the chip finishes it (replacing what you typed).
-        assertEquals(listOf(Chip("@gmail.com"), Chip(mine, "da"), null), EmailHelper.chips("da", mine))
-        assertEquals(Chip(mine, "DANA"), EmailHelper.chips("DANA", mine)[1])
-        // Something else: the usual endings, @gmail.com in the middle.
-        assertEquals(listOf(Chip("@walla.co.il"), Chip("@gmail.com"), Chip("@hotmail.com")), EmailHelper.chips("yossi", mine))
+    fun endingsBeforeTheAt() {
+        // Empty box: nothing, so the tools stay. While typing: the usual endings, @gmail.com in the middle.
+        assertEquals(listOf(null, null, null), EmailHelper.chips(""))
+        assertEquals(listOf(Chip("@walla.co.il"), Chip("@gmail.com"), Chip("@hotmail.com")), EmailHelper.chips("yossi"))
     }
 
     @Test
     fun domainsAfterTheAt() {
-        assertEquals(listOf(Chip("walla.co.il"), Chip("gmail.com"), Chip("hotmail.com")), EmailHelper.chips("dana@", ""))
-        assertEquals(listOf(null, Chip("hotmail.com", "ho"), null), EmailHelper.chips("dana@ho", ""))
-        assertEquals(listOf(null, Chip("gmail.com", "G"), null), EmailHelper.chips("dana@G", ""))
-        assertEquals(listOf(Chip(".co.il"), Chip(".com"), Chip(".net")), EmailHelper.chips("dana@company", ""))
-        assertEquals(listOf(null, null, null), EmailHelper.chips("dana@gmail.com", ""))
-        assertEquals(listOf(null, null, null), EmailHelper.chips("dana@company.co", ""))
+        assertEquals(listOf(Chip("walla.co.il"), Chip("gmail.com"), Chip("hotmail.com")), EmailHelper.chips("dana@"))
+        assertEquals(listOf(null, Chip("hotmail.com", "ho"), null), EmailHelper.chips("dana@ho"))
+        assertEquals(listOf(null, Chip("gmail.com", "G"), null), EmailHelper.chips("dana@G"))
+        assertEquals(listOf(Chip(".co.il"), Chip(".com"), Chip(".net")), EmailHelper.chips("dana@company"))
+        assertEquals(listOf(null, null, null), EmailHelper.chips("dana@gmail.com"))
+        assertEquals(listOf(null, null, null), EmailHelper.chips("dana@company.co"))
     }
 
     @Test
@@ -60,10 +54,22 @@ class EmailTest {
 
     @Test
     fun settingsAreSaved() {
-        val s = YboardSettings(myEmail = mine, emailHelpers = false, autofillChips = false)
+        val s = YboardSettings(emailHelpers = false, autofillChips = false)
         assertEquals(s, YboardSettings.fromJson(s.toJson()))
         assertTrue(YboardSettings().emailHelpers)
         assertTrue(YboardSettings().autofillChips)
-        assertEquals("", YboardSettings().myEmail)
+    }
+
+    /** Up to 1.36.1 you could save your own address. */
+    @Test
+    fun settingsWithAnAddressStillLoad() {
+        val old = YboardSettings(emailHelpers = false).toJson().replaceFirst("{", "{\"myEmail\":\"dana.levi@example.com\",")
+        assertEquals(YboardSettings(emailHelpers = false), YboardSettings.fromJson(old))
+    }
+
+    @Test
+    fun searchFindsFormFillingByItsOldName() {
+        for (query in listOf("Passwords & codes", "form completion", "address", "card", "סיסמה"))
+            assertTrue(query, SettingsIndex.search(query).any { it.title == "Form filling" })
     }
 }

@@ -154,10 +154,10 @@ class AppScreensLight {
         }
     }
 
-    @Test fun emailAndPasswords() = paparazzi.snapshot {
+    @Test fun emailAndForms() = paparazzi.snapshot {
         Wrap {
             androidx.compose.foundation.layout.Column {
-                com.yboard.keyboard.ui.EmailAndPasswordsSection(YboardSettings(myEmail = "dana.levi@gmail.com"))
+                com.yboard.keyboard.ui.EmailAndFormsSection(YboardSettings())
             }
         }
     }

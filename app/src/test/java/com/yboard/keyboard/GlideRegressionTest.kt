@@ -71,6 +71,19 @@ class GlideRegressionTest {
         assertFalse(EditorPolicy.personalized(keep, EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING))
     }
 
+    @Test fun formSuggestionsLeaveTheToolsInMessageBoxes() {
+        val plain = InputType.TYPE_CLASS_TEXT
+        for (type in listOf(plain, plain or InputType.TYPE_TEXT_VARIATION_WEB_EDIT_TEXT)) {
+            assertTrue(EditorPolicy.inlineAutofill(type, EditorInfo.IME_ACTION_NEXT))
+            val lines = type or InputType.TYPE_TEXT_FLAG_MULTI_LINE
+            assertFalse(EditorPolicy.inlineAutofill(lines, EditorInfo.IME_ACTION_NONE))
+            assertTrue(EditorPolicy.inlineAutofill(lines, EditorInfo.IME_ACTION_NONE, offered = true))
+            assertFalse(EditorPolicy.inlineAutofill(lines, EditorInfo.IME_ACTION_SEND, offered = true))
+        }
+        assertFalse(EditorPolicy.inlineAutofill(plain or InputType.TYPE_TEXT_VARIATION_SHORT_MESSAGE, 0, offered = true))
+        assertTrue(EditorPolicy.inlineAutofill(InputType.TYPE_CLASS_NUMBER, EditorInfo.IME_ACTION_SEND))
+    }
+
     @Test fun automationAndAffirmationRemainDistinctWithRoundedNoisyPaths() {
         val dict = Dictionary.fromLines("en", File("src/main/assets/dict/en.tsv").readLines().asSequence())
         val centers = Suggester.keyPositions("en").mapValues { (_, p) -> Pt(p.first * 100, p.second * 135 + 67) }
