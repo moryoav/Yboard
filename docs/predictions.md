@@ -5,10 +5,10 @@ new phone downloads it (123 MB), and **Typing → Gemma** does so at any time.
 It runs through the pinned llama.cpp runtime on the device. The download is verified by size
 and SHA-256 and stays in private no-backup storage across app updates.
 
-The download continues after you leave the app or the screen turns off, and a notification
-shows its progress. After a loss of connection Yboard keeps trying for about a minute. When
-Wi-Fi drops and only mobile data is left, it stops until you resume it. The part that has
-arrived is kept.
+The download continues after you close the app or the screen turns off, and a notification
+shows its progress. It also goes on if the phone ends Yboard meanwhile. After a loss of
+connection Yboard keeps trying for about a minute. When Wi-Fi drops and only mobile data is
+left, it stops until you resume it. The part that has arrived is kept.
 
 Use **Remove** next to the model to free its storage. Download it again from the same
 screen to resume contextual predictions and glide typing.

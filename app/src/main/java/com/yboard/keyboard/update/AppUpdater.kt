@@ -7,8 +7,8 @@ import android.content.pm.PackageManager
 import android.net.Network
 import android.os.Build
 import androidx.core.content.FileProvider
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.ensureActive
+import com.yboard.keyboard.FileDownload
+import com.yboard.keyboard.onMobileData
 import kotlinx.coroutines.suspendCancellableCoroutine
 import okhttp3.Call
 import okhttp3.Callback
@@ -18,22 +18,26 @@ import okhttp3.Request
 import okhttp3.Response
 import java.io.File
 import java.io.IOException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.util.concurrent.TimeUnit
 
 class UpdateFileProvider : FileProvider()
 
 /** Only public release data is sent to GitHub. No keyboard context or API credentials are used. */
 class AppUpdater(private val context: Context, network: Network? = null) {
-    private val http = OkHttpClient.Builder().connectTimeout(10, TimeUnit.SECONDS)
-        .readTimeout(30, TimeUnit.SECONDS).callTimeout(120, TimeUnit.SECONDS)
-        .apply {
-            if (network != null) {
-                socketFactory(network.socketFactory)
-                dns(object : Dns {
-                    override fun lookup(hostname: String) = network.getAllByName(hostname).toList()
-                })
-            }
-        }.build()
+    private val http by lazy {
+        OkHttpClient.Builder().connectTimeout(10, TimeUnit.SECONDS)
+            .readTimeout(30, TimeUnit.SECONDS).callTimeout(120, TimeUnit.SECONDS)
+            .apply {
+                if (network != null) {
+                    socketFactory(network.socketFactory)
+                    dns(object : Dns {
+                        override fun lookup(hostname: String) = network.getAllByName(hostname).toList()
+                    })
+                }
+            }.build()
+    }
 
     private fun request(url: String) = Request.Builder().url(url)
         .header("User-Agent", "Yboard-Update-Checker")
@@ -82,39 +86,17 @@ class AppUpdater(private val context: Context, network: Network? = null) {
 
     fun cachedFile(info: UpdateRelease) = File(cacheDirectory(context), "${info.versionCode}.apk")
 
-    suspend fun download(info: UpdateRelease, progress: suspend (Int) -> Unit): File {
-        val dest = cachedFile(info)
-        dest.parentFile?.mkdirs()
-        if (dest.exists() && runCatching { verifyApk(dest, info) }.isSuccess) return dest
-        val part = File(dest.parentFile, "${info.versionCode}.part")
-        try {
-            http.newCall(request(info.downloadUrl)).execute().use { response ->
-                if (!response.isSuccessful) throw IOException("The update download returned HTTP ${response.code}.")
-                val body = response.body ?: throw IOException("The update download was empty.")
-                require(body.contentLength() == -1L || body.contentLength() == info.size) { "Unexpected update download size" }
-                body.byteStream().use { input ->
-                    part.outputStream().use { output ->
-                        val buffer = ByteArray(16 * 1024)
-                        var received = 0L
-                        var lastProgress = -1
-                        while (true) {
-                            currentCoroutineContext().ensureActive()
-                            val count = input.read(buffer)
-                            if (count < 0) break
-                            received += count
-                            require(received <= info.size) { "The update download is larger than expected." }
-                            output.write(buffer, 0, count)
-                            val percent = (100 * received / info.size).toInt()
-                            if (percent != lastProgress) { progress(percent); lastProgress = percent }
-                        }
-                    }
-                }
-            }
-            verifyApk(part, info)
-            if (dest.exists()) check(dest.delete()) { "Could not replace the cached update" }
-            check(part.renameTo(dest)) { "Could not save the update" }
-            return dest
-        } finally { part.delete() }
+    internal fun download(info: UpdateRelease) =
+        FileDownload(info.downloadUrl, File(cacheDirectory(context), "${info.versionCode}.part"), info.size, info.sha256)
+
+    /** Returns when the update has arrived and is verified. */
+    internal fun receive(info: UpdateRelease, download: FileDownload, progress: (Int) -> Unit) {
+        val file = cachedFile(info)
+        if (file.exists() && runCatching { verifyApk(file, info) }.isSuccess) return
+        cacheDirectory(context).mkdirs()
+        download.run(context::onMobileData) { progress((100 * it / info.size).toInt()) }
+        verifyApk(download.part, info)
+        Files.move(download.part.toPath(), file.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
     }
 
     @Suppress("DEPRECATION")
@@ -122,7 +104,7 @@ class AppUpdater(private val context: Context, network: Network? = null) {
         UpdateRelease.verifyFile(file, info)
         val flags = if (Build.VERSION.SDK_INT >= 28) PackageManager.GET_SIGNING_CERTIFICATES else PackageManager.GET_SIGNATURES
         val candidate = context.packageManager.getPackageArchiveInfo(file.absolutePath, flags)
-            ?: throw IOException("Android could not read this update.")
+            ?: error("Android could not read this update.")
         val installed = context.packageManager.getPackageInfo(context.packageName, flags)
         require(candidate.packageName == context.packageName && candidate.versionName == info.versionName && versionCode(candidate) == info.versionCode) {
             "The APK does not match the published Yboard version."
@@ -147,7 +129,7 @@ class AppUpdater(private val context: Context, network: Network? = null) {
             val installedCode = installedVersionCode(context)
             cacheDirectory(context).listFiles()?.forEach { file ->
                 val cachedCode = file.nameWithoutExtension.toLongOrNull()
-                if (file.extension == "apk" && cachedCode != null && cachedCode in 1..installedCode && file.isFile) {
+                if (file.extension in listOf("apk", "part") && cachedCode != null && cachedCode in 1..installedCode && file.isFile) {
                     file.delete()
                 }
             }

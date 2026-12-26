@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.38.0
+
+- Updates now download in the background. The download continues when you leave the page or close Yboard, and a notification tells you when the update is ready. Tap it to install. If you stay on the page, the installation opens by itself, as before.
+- An update that has arrived waits under About until you install it, also after a restart of the phone and without internet.
+- A short loss of connection no longer ends the download of an update. A download that stopped goes on from where it was, and one that began on Wi-Fi doesn't move to mobile data by itself.
+- Fixed updates that could not be downloaded over a slow connection, because Yboard gave up after two minutes.
+- Added Cancel download.
+- The Gemma download now goes on by itself if the phone closes Yboard in the meantime.
+
 ## 1.37.2
 
 - Added swipe typing to email boxes, for example to find a contact by name. Words come in small letters there, as in an address. Names you typed in other boxes are recognized too. Nothing is learned from email boxes.

@@ -171,7 +171,7 @@ fun LanguagesScreen(settings: YboardSettings, onBack: () -> Unit) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun AboutScreen(onBack: () -> Unit, onDiagnostics: () -> Unit, updateCheckRequested: Boolean, onUpdateCheckHandled: () -> Unit) {
+fun AboutScreen(onBack: () -> Unit, onDiagnostics: () -> Unit, updateRequest: String?, onUpdateRequestHandled: () -> Unit) {
     val context = LocalContext.current
     val version = remember {
         try { context.packageManager.getPackageInfo(context.packageName, 0).versionName } catch (e: Exception) { null } ?: "1.1"
@@ -211,7 +211,7 @@ fun AboutScreen(onBack: () -> Unit, onDiagnostics: () -> Unit, updateCheckReques
                 ) { Text(GITHUB_REPOSITORY) }
             }
         }
-        UpdatesSection(updateCheckRequested, onUpdateCheckHandled)
+        UpdatesSection(updateRequest, onUpdateRequestHandled)
         Section("Privacy") {
             Text(
                 "What you type with the keys stays on this phone, except when you use an AI feature. " +

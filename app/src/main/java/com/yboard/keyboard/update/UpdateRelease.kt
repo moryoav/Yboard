@@ -1,9 +1,9 @@
 package com.yboard.keyboard.update
 
+import com.yboard.keyboard.sha256
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import org.json.JSONObject
 import java.io.File
-import java.security.MessageDigest
 
 data class UpdateRelease(
     val tag: String,
@@ -90,17 +90,7 @@ data class UpdateRelease(
 
         fun verifyFile(file: File, info: UpdateRelease) {
             require(file.length() == info.size) { "The download is incomplete. Download the update again." }
-            val digest = MessageDigest.getInstance("SHA-256")
-            file.inputStream().use { input ->
-                val bytes = ByteArray(16 * 1024)
-                while (true) {
-                    val count = input.read(bytes)
-                    if (count < 0) break
-                    digest.update(bytes, 0, count)
-                }
-            }
-            val hash = digest.digest().joinToString("") { "%02x".format(it) }
-            require(hash == info.sha256) { "The download checksum does not match. Download the update again." }
+            require(file.sha256() == info.sha256) { "The download checksum does not match. Download the update again." }
         }
     }
 }

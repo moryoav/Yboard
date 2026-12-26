@@ -4,7 +4,7 @@ A clean, customizable Android keyboard for English and Hebrew, styled after Gboa
 
 **Install:** [download the Yboard APK](https://yboard.yoavmor.com/Yboard.apk), open it, allow installation when Android asks, then open Yboard and follow the setup steps. To send the same link to someone, open Yboard → About → Share Yboard.
 
-**Updates:** open Yboard → About → Check for updates. When a newer release is available, tap Download and install. Android asks you to allow updates from Yboard the first time, unless you did so during setup, and to confirm each installation. Settings, learned words and the saved OpenAI key are retained. Wireless debugging is not needed.
+**Updates:** open Yboard → About → Check for updates. When a newer release is available, tap Download and install. You can close Yboard meanwhile: the download continues, and a notification tells you when the update is ready. Android asks you to allow updates from Yboard the first time, unless you did so during setup, and to confirm each installation. Settings, learned words and the saved OpenAI key are retained. Wireless debugging is not needed.
 
 ## What's in it
 - Guided setup on a new phone: turn on Yboard, make it your keyboard and download Gemma, then optionally allow the microphone, notifications and updates. **Setup guide** on the home screen opens it again.

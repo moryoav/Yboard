@@ -5,6 +5,7 @@ import com.yboard.keyboard.ime.TypingDiagnostics
 import com.yboard.keyboard.local.PersonalGemmaCleanup
 import com.yboard.keyboard.settings.Prefs
 import com.yboard.keyboard.update.UpdateCheckJob
+import com.yboard.keyboard.update.UpdateDownload
 import com.yboard.keyboard.update.UpdateNotifications
 import com.yboard.keyboard.usage.UsageStore
 import com.yboard.keyboard.voice.PendingVoiceRecording
@@ -23,6 +24,7 @@ class YboardApp : Application() {
         com.yboard.keyboard.local.QwenModel.init(this)
         PersonalGemmaCleanup.run(this)
         UpdateNotifications.initialize(this)
+        UpdateDownload.initialize(this)
         UpdateCheckJob.schedule(this)
     }
 

@@ -11,6 +11,7 @@ import android.os.SystemClock
 import android.provider.Settings
 import com.yboard.keyboard.update.AppUpdater
 import com.yboard.keyboard.update.UpdateCheckJob
+import com.yboard.keyboard.update.UpdateDownload
 import com.yboard.keyboard.update.UpdateNotifications
 import com.yboard.keyboard.update.UpdateRelease
 import java.util.concurrent.TimeUnit
@@ -27,8 +28,16 @@ internal class UpdateNotificationChecks(private val instrumentation: Instrumenta
     private val release = UpdateRelease("v99.0.0", "99.0.0", version + 1, "Yboard-v99.0.0.apk",
         1, "a".repeat(64), "https://github.com/moryoav/Yboard/releases/download/v99.0.0/Yboard-v99.0.0.apk")
 
-    private fun posted() =
-        manager.activeNotifications.firstOrNull { it.id == UpdateNotifications.NOTIFICATION_ID }?.notification
+    private fun posted(id: Int = UpdateNotifications.NOTIFICATION_ID) =
+        manager.activeNotifications.firstOrNull { it.id == id }?.notification
+
+    private fun await(label: String, condition: () -> Boolean) {
+        val deadline = SystemClock.elapsedRealtime() + 20_000
+        while (!condition()) {
+            check(SystemClock.elapsedRealtime() < deadline) { "Timed out: $label" }
+            SystemClock.sleep(100)
+        }
+    }
 
     private fun show(info: UpdateRelease) = UpdateNotifications.showIfNewer(context, info)
 
@@ -72,6 +81,39 @@ internal class UpdateNotificationChecks(private val instrumentation: Instrumenta
                 SystemClock.sleep(250)
                 check(posted() == null) { "Yboard alerted twice for the same version" }
                 check(preferences.edit().remove(UpdateNotifications.LAST_VERSION).commit())
+            }
+            "download" -> {
+                // It arrived, then the app was ended before you installed it.
+                val file = AppUpdater(context).cachedFile(release).apply { parentFile?.mkdirs(); writeText("synthetic") }
+                check(preferences.edit().putString(UpdateDownload.READY, release.toJson()).commit())
+                UpdateDownload.initialize(context)
+                check(UpdateDownload.state.value == UpdateDownload.State(release, ready = true))
+                file.delete()
+                UpdateDownload.initialize(context)
+                check(!UpdateDownload.state.value.ready && !preferences.contains(UpdateDownload.READY))
+
+                // A new page can open before the old one has gone.
+                val old = { _: UpdateRelease -> }
+                val new = { _: UpdateRelease -> }
+                instrumentation.runOnMainSync {
+                    UpdateDownload.showPage(context, old)
+                    UpdateDownload.showPage(context, new)
+                    UpdateDownload.hidePage(old)
+                    check(UpdateDownload.onPage)
+                    UpdateDownload.hidePage(new)
+                    check(!UpdateDownload.onPage)
+                }
+
+                // GitHub has no such version. With the page closed, a notification says so.
+                instrumentation.runOnMainSync { UpdateDownload.start(context, release) }
+                check(UpdateDownload.state.value.downloading)
+                await("answer from GitHub") { !UpdateDownload.state.value.downloading }
+                check(UpdateDownload.state.value.error == "The download server returned HTTP 404. Try again later.") { "${UpdateDownload.state.value}" }
+                await("notification") { posted(UpdateDownload.END_ID) != null }
+                val alert = checkNotNull(posted(UpdateDownload.END_ID))
+                check(alert.extras.getString(Notification.EXTRA_TITLE) == "Yboard 99.0.0 isn't downloaded yet")
+                check(alert.contentIntent != null)
+                manager.cancel(UpdateDownload.END_ID)
             }
             else -> error("Unknown notification test scenario")
         }

@@ -1,30 +1,23 @@
 package com.yboard.keyboard.local
 
 import android.content.Context
+import android.content.Intent
 import android.content.SharedPreferences
-import android.net.ConnectivityManager
 import android.os.Handler
 import android.os.Looper
-import android.os.StatFs
-import android.os.SystemClock
-import android.system.ErrnoException
-import android.system.OsConstants
 import androidx.annotation.MainThread
+import com.yboard.keyboard.DownloadService
+import com.yboard.keyboard.FileDownload
+import com.yboard.keyboard.onMobileData
+import com.yboard.keyboard.sha256
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
-import okhttp3.Call
-import okhttp3.OkHttpClient
-import okhttp3.Request
 import java.io.File
-import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
-import java.security.MessageDigest
 import java.util.concurrent.CopyOnWriteArraySet
-import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
-import java.util.concurrent.TimeUnit
 
 /** The pinned Gemma download in app-private no-backup storage. */
 object QwenModel {
@@ -33,9 +26,6 @@ object QwenModel {
     private const val GEMMA_URL = "https://github.com/moryoav/Yboard/releases/download/gemma-3-270m-en-he/$GEMMA_FILE"
     private const val GEMMA_ACCEPTED = "gemma_terms_2026_04_01"
     const val GEMMA_TERMS_URL = "https://gemma.ai/resources/terms/"
-    private const val NO_SPACE = "Not enough free space. Free some storage and try again."
-    private const val RETRY_SECONDS = 3L
-    private const val PATIENCE_MS = 60_000L
 
     enum class Variant(
         val label: String,
@@ -89,16 +79,7 @@ object QwenModel {
     private val worker = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
     private val listeners = CopyOnWriteArraySet<() -> Unit>()
-    private val http = OkHttpClient.Builder().connectTimeout(20, TimeUnit.SECONDS).readTimeout(45, TimeUnit.SECONDS).build()
-    private class Transfer {
-        @Volatile var call: Call? = null
-        private val stop = CountDownLatch(1)
-        val stopped get() = stop.count == 0L
-        fun stop() { stop.countDown(); call?.cancel() }
-        /** Returns true as soon as the transfer is stopped. */
-        fun wait(seconds: Long) = stop.await(seconds, TimeUnit.SECONDS)
-    }
-    private var transfer: Transfer? = null
+    private var transfer: FileDownload? = null
     private var prefs: SharedPreferences? = null
     private var directory: File? = null
 
@@ -170,105 +151,23 @@ object QwenModel {
         init(context)
         val current = state.value.gemma
         if (transfer != null || current.ready || current.removing || requiresTerms()) return
-        val job = Transfer()
-        transfer = job
+        val model = Variant.GEMMA
+        val download = FileDownload(GEMMA_URL, part(model), model.size, model.sha256)
+        transfer = download
         publish(current.copy(downloading = true, error = null))
-        ModelDownloadService.start(context)
-        val network = context.getSystemService(ConnectivityManager::class.java)
+        DownloadService.start(context, Intent(context, ModelDownloadService::class.java))
         worker.execute {
-            val part = part(Variant.GEMMA)
             val next = try {
-                receivePatiently(job, part, network)
+                download.run(context::onMobileData) { publish(State(downloading = true, bytes = it)) }
+                activate(download.part)
                 State(ready = true)
             } catch (error: Exception) {
-                State(bytes = part.length().coerceAtMost(Variant.GEMMA.size), error = if (job.stopped) null else explain(error))
+                State(bytes = download.part.length().coerceAtMost(model.size), error = download.explain(error))
             }
             synchronized(this) {
                 transfer = null
                 publish(next)
             }
-        }
-    }
-
-    /** Goes on by itself after a short loss of connection, but moves from Wi-Fi to mobile data only when you say so. */
-    private fun receivePatiently(job: Transfer, part: File, network: ConnectivityManager) {
-        fun onMobileData() = network.activeNetwork != null && network.isActiveNetworkMetered
-        val mobileData = onMobileData()
-        var lastProgress: Long? = null
-        while (true) {
-            val before = part.length()
-            try {
-                return receive(job, part)
-            } catch (error: IOException) {
-                val now = SystemClock.elapsedRealtime()
-                if (part.length() > before) lastProgress = now
-                if (lastProgress == null || now - lastProgress > PATIENCE_MS || job.wait(RETRY_SECONDS)) throw error
-                check(mobileData || !onMobileData()) { "Wi-Fi dropped out, so the download stopped. Resuming uses mobile data." }
-            }
-        }
-    }
-
-    /** What you can do about it, instead of the network library's own wording. */
-    private fun explain(error: Exception): String = when {
-        error !is IOException -> error.message ?: "Could not download the model. Try again."
-        (error.cause as? ErrnoException)?.errno == OsConstants.ENOSPC -> NO_SPACE
-        else -> "No connection to the download server. Check your internet and try again."
-    }
-
-    private fun receive(job: Transfer, part: File) {
-        val model = Variant.GEMMA
-        if (part.length() > model.size) check(part.delete())
-        // A process can stop after receiving the final byte but before activation.
-        if (part.length() == model.size) {
-            if (checksum(part) == model.sha256) {
-                activate(part)
-                return
-            }
-            check(part.delete())
-        }
-        var offset = part.length()
-        check(StatFs(checkNotNull(directory).absolutePath).availableBytes > model.size - offset + 32L * 1024 * 1024) {
-            NO_SPACE
-        }
-        // An origin that ignores Range may send the entire file again.
-        val request = Request.Builder().url(GEMMA_URL).apply { if (offset > 0) header("Range", "bytes=$offset-") }.build()
-        val requestCall = http.newCall(request)
-        job.call = requestCall
-        if (job.stopped) requestCall.cancel()
-        requestCall.execute().use { response ->
-            check(response.isSuccessful) { "The model could not be downloaded. Check the connection and try again." }
-            if (offset > 0 && response.code != 206) offset = 0
-            if (response.code == 206) check(response.header("Content-Range")?.startsWith("bytes $offset-") == true) { "The download could not be resumed. Try again." }
-            val digest = MessageDigest.getInstance("SHA-256")
-            if (offset > 0) part.inputStream().use { input ->
-                val buffer = ByteArray(128 * 1024)
-                while (true) { val count = input.read(buffer); if (count < 0) break; digest.update(buffer, 0, count) }
-            }
-            var count = offset
-            var lastUpdate = 0L
-            java.io.FileOutputStream(part, offset > 0).use { output ->
-                response.body?.byteStream()?.use { input ->
-                    val buffer = ByteArray(128 * 1024)
-                    while (true) {
-                        if (job.stopped) throw IOException("Download paused")
-                        val size = input.read(buffer)
-                        if (size < 0) break
-                        count += size
-                        check(count <= model.size) { "The model download did not match the expected file." }
-                        digest.update(buffer, 0, size); output.write(buffer, 0, size)
-                        val now = SystemClock.elapsedRealtime()
-                        if (now - lastUpdate > 200) { publish(State(downloading = true, bytes = count)); lastUpdate = now }
-                    }
-                } ?: error("The model download was empty.")
-                output.fd.sync()
-            }
-            val hash = digest.digest().joinToString("") { "%02x".format(it.toInt() and 255) }
-            check(count == model.size) { "The download was interrupted. Tap Resume download to continue." }
-            if (hash != model.sha256) {
-                part.delete()
-                error("The download did not pass verification. Please download it again.")
-            }
-            activate(part)
         }
     }
 
@@ -279,14 +178,6 @@ object QwenModel {
         Files.move(part.toPath(), file(model).toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
         marker(model).writeText(verification(model))
     }
-    private fun checksum(source: File): String {
-        val digest = MessageDigest.getInstance("SHA-256")
-        source.inputStream().use { input ->
-            val buffer = ByteArray(128 * 1024)
-            while (true) { val count = input.read(buffer); if (count < 0) break; digest.update(buffer, 0, count) }
-        }
-        return digest.digest().joinToString("") { "%02x".format(it.toInt() and 255) }
-    }
     private fun verification(model: Variant) = "${model.sha256}:${model.size}:${file(model).lastModified()}"
 
     /** Instrumentation imports the exact release model without exporting phone data. */
@@ -295,7 +186,7 @@ object QwenModel {
         val current = state.value.gemma
         check(transfer == null && !current.ready && !current.removing) { "Model already available or transfer pending" }
         check(source.length() == model.size) { "Wrong model size" }
-        check(checksum(source) == model.sha256) { "Wrong model checksum" }
+        check(source.sha256() == model.sha256) { "Wrong model checksum" }
         val part = part(model)
         source.copyTo(part, overwrite = true)
         activate(part)

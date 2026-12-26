@@ -80,7 +80,8 @@ class MainActivity : ComponentActivity() {
             AppUpdater.removeInstalledUpdateApks(applicationContext)
         }
         enableEdgeToEdge()
-        handleLaunchRequest(intent)
+        // When Android restores the app, it hands over the old intent again. What that asked for is done.
+        if (savedInstanceState == null) handleLaunchRequest(intent)
         setContent {
             YboardTheme {
                 YboardSettingsApp(openRequest)
@@ -117,6 +118,7 @@ class MainActivity : ComponentActivity() {
         const val OPEN_VOICE = "voice"
         const val OPEN_ABOUT = "about"
         const val OPEN_UPDATES = "updates"
+        const val OPEN_DOWNLOAD = "download"
         const val OPEN_OPENAI = "openai"
         const val OPEN_GEMMA = "gemma"
         const val OPEN_TYPING = "typing"
@@ -142,7 +144,7 @@ fun YboardSettingsApp(openRequest: MutableState<String?> = mutableStateOf(null))
     var side by remember { mutableFloatStateOf(1f) }
     var moving by remember { mutableStateOf(false) }
     var searchTarget by remember { mutableStateOf<String?>(null) }
-    var updateCheckRequested by rememberSaveable { mutableStateOf(false) }
+    var updateRequest by remember { mutableStateOf<String?>(null) }
 
     fun open(s: Screen, target: String? = null) {
         if (moving || top == s) return
@@ -216,9 +218,9 @@ fun YboardSettingsApp(openRequest: MutableState<String?> = mutableStateOf(null))
             MainActivity.OPEN_OPENAI -> jump(Screen.AI_MODELS)
             MainActivity.OPEN_VOICE -> jump(Screen.VOICE)
             MainActivity.OPEN_ABOUT -> jump(Screen.ABOUT)
-            MainActivity.OPEN_UPDATES -> {
+            MainActivity.OPEN_UPDATES, MainActivity.OPEN_DOWNLOAD -> {
                 jump(Screen.ABOUT, "Updates")
-                updateCheckRequested = true
+                updateRequest = request
             }
         }
         openRequest.value = null
@@ -256,8 +258,8 @@ fun YboardSettingsApp(openRequest: MutableState<String?> = mutableStateOf(null))
             Screen.BACKUP -> BackupScreen(onBack = ::back)
             Screen.ABOUT -> AboutScreen(
                 onBack = ::back, onDiagnostics = { open(Screen.TYPING_DIAGNOSTICS) },
-                updateCheckRequested = updateCheckRequested,
-                onUpdateCheckHandled = { updateCheckRequested = false },
+                updateRequest = updateRequest,
+                onUpdateRequestHandled = { updateRequest = null },
             )
         }
     }

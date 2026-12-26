@@ -19,8 +19,10 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.yboard.keyboard.update.AppUpdater
+import com.yboard.keyboard.update.UpdateDownload
 import com.yboard.keyboard.update.UpdateNotifications
 import com.yboard.keyboard.update.UpdateRelease
 import kotlinx.coroutines.CancellationException
@@ -28,8 +30,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+/** [request] is what a notification led here for: [MainActivity.OPEN_UPDATES] or [MainActivity.OPEN_DOWNLOAD]. */
 @Composable
-fun UpdatesSection(updateCheckRequested: Boolean, onUpdateCheckHandled: () -> Unit) {
+fun UpdatesSection(request: String?, onRequestHandled: () -> Unit) {
     val context = LocalContext.current
     val updater = remember { AppUpdater(context.applicationContext) }
     val installedCode = remember { AppUpdater.installedVersionCode(context) }
@@ -38,10 +41,10 @@ fun UpdatesSection(updateCheckRequested: Boolean, onUpdateCheckHandled: () -> Un
     var checked by rememberSaveable { mutableStateOf(false) }
     var error by rememberSaveable { mutableStateOf<String?>(null) }
     var pendingInstall by rememberSaveable { mutableStateOf<String?>(null) }
-    var downloadedCode by rememberSaveable { mutableStateOf<Long?>(null) }
     var busy by remember { mutableStateOf<String?>(null) }
-    var progress by remember { mutableIntStateOf(0) }
-    val release = releaseJson?.let { runCatching { UpdateRelease.restore(it) }.getOrNull() }
+    val download by UpdateDownload.state.collectAsState()
+    // What the last check found, or else the update that is on its way or already here.
+    val release = releaseJson?.let { runCatching { UpdateRelease.restore(it) }.getOrNull() } ?: download.release
 
     fun install(info: UpdateRelease) {
         scope.launch {
@@ -52,7 +55,7 @@ fun UpdatesSection(updateCheckRequested: Boolean, onUpdateCheckHandled: () -> Un
                 withContext(Dispatchers.IO) { updater.verifyApk(file, info) }
                 context.startActivity(updater.installerIntent(file))
             } catch (e: CancellationException) { throw e }
-            catch (e: Exception) { error = AppUpdater.friendly(e); downloadedCode = null }
+            catch (e: Exception) { error = AppUpdater.friendly(e); UpdateDownload.forget(context) }
             finally { busy = null }
         }
     }
@@ -78,33 +81,42 @@ fun UpdatesSection(updateCheckRequested: Boolean, onUpdateCheckHandled: () -> Un
     }
 
     fun checkForUpdates() {
-        if (busy != null) return
+        if (busy != null || download.downloading) return
         busy = "Checking for updates…"
         error = null
+        UpdateDownload.clearError()
         scope.launch {
             try {
                 val latest = withContext(Dispatchers.IO) { updater.check() }
                 releaseJson = latest?.toJson()
                 checked = true
-                downloadedCode = null
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) { error = AppUpdater.friendly(e) }
             finally { busy = null }
         }
     }
 
-    LaunchedEffect(updateCheckRequested) {
-        if (updateCheckRequested) {
-            checkForUpdates()
-            onUpdateCheckHandled()
-        }
+    LaunchedEffect(request) {
+        if (request == null) return@LaunchedEffect
+        val info = download.release
+        if (request == MainActivity.OPEN_UPDATES || info == null) checkForUpdates()
+        else if (download.ready) beginInstall(info)
+        // Otherwise the page shows how far the download is, or why it stopped.
+        onRequestHandled()
+    }
+
+    LifecycleStartEffect(Unit) {
+        val install = ::beginInstall
+        UpdateDownload.showPage(context, install)
+        onStopOrDispose { UpdateDownload.hidePage(install) }
     }
 
     Section("Updates", searchable = true) {
         Column(Modifier.padding(horizontal = 20.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             val newer = release?.isNewerThan(installedCode) == true
-            val ready = release != null && downloadedCode == release.versionCode && updater.cachedFile(release).isFile
+            val ready = download.ready && download.release == release
             val status = when {
+                download.downloading -> "Downloading update…"
                 busy != null -> busy!!
                 newer && ready -> "Version ${release!!.versionName} is ready to install."
                 newer -> "Version ${release!!.versionName} is available."
@@ -114,33 +126,22 @@ fun UpdatesSection(updateCheckRequested: Boolean, onUpdateCheckHandled: () -> Un
                 else -> "Check the public GitHub releases for a newer version of Yboard."
             }
             Text(status, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = MaterialTheme.typography.bodyLarge)
-            if (busy == "Downloading update…") {
-                LinearProgressIndicator(progress = { progress / 100f }, modifier = Modifier.fillMaxWidth())
-                Text("$progress%", style = MaterialTheme.typography.bodySmall)
+            if (download.downloading) {
+                LinearProgressIndicator(progress = { download.percent / 100f }, modifier = Modifier.fillMaxWidth())
+                Text("${download.percent}%. The download continues, even when you close Yboard.", style = MaterialTheme.typography.bodySmall)
             }
-            error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium) }
-            if (newer) {
-                Button(onClick = {
-                    val info = release ?: return@Button
-                    if (ready) beginInstall(info)
-                    else scope.launch {
-                        busy = "Downloading update…"
-                        progress = 0
+            (error ?: download.error)?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium) }
+            if (download.downloading) {
+                OutlinedButton(onClick = UpdateDownload::cancel) { Text("Cancel download") }
+            } else {
+                if (newer) {
+                    Button(onClick = {
                         error = null
-                        try {
-                            withContext(Dispatchers.IO) {
-                                updater.download(info) { percent -> withContext(Dispatchers.Main) { progress = percent } }
-                            }
-                            downloadedCode = info.versionCode
-                            busy = null
-                            beginInstall(info)
-                        } catch (e: CancellationException) { throw e }
-                        catch (e: Exception) { error = AppUpdater.friendly(e) }
-                        finally { if (busy == "Downloading update…") busy = null }
-                    }
-                }, enabled = busy == null) { Text(if (ready) "Install update" else "Download and install") }
+                        if (ready) beginInstall(release!!) else UpdateDownload.start(context, release!!)
+                    }, enabled = busy == null) { Text(if (ready) "Install update" else "Download and install") }
+                }
+                OutlinedButton(onClick = ::checkForUpdates, enabled = busy == null) { Text("Check for updates") }
             }
-            OutlinedButton(onClick = ::checkForUpdates, enabled = busy == null) { Text("Check for updates") }
             TextButton(onClick = {
                 runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(UpdateRelease.RELEASES_URL))) }
                     .onFailure { error = "No browser is available to open GitHub." }
