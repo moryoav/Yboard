@@ -3,15 +3,22 @@ package com.yboard.keyboard
 import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
 import android.view.View
+import android.view.ViewGroup
 import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.ListView
+import android.widget.TextView
+import androidx.core.view.children
 import app.cash.paparazzi.DeviceConfig
 import app.cash.paparazzi.Paparazzi
 import com.android.ide.common.rendering.api.SessionParams
+import com.yboard.keyboard.keyboard.EmojiChoices
 import com.yboard.keyboard.keyboard.EmojiPanel
 import com.yboard.keyboard.keyboard.EmojiSearchBar
 import com.yboard.keyboard.keyboard.KeyboardRootView
 import com.yboard.keyboard.keyboard.Layouts
 import com.yboard.keyboard.keyboard.Mode
+import com.yboard.keyboard.keyboard.ToolbarView
 import com.yboard.keyboard.settings.OneHanded
 import com.yboard.keyboard.settings.PressEffect
 import com.yboard.keyboard.settings.ThemePresets
@@ -53,6 +60,21 @@ class NewFeatureShots {
         it.toolbar.setSuggestions(listOf("שלומך", "שלום", "שלומי"), 1)
     })
 
+    /** A typed word, a swiped one, and the strip after a space, each with an emoji. */
+    @Test fun suggestionStripEmoji() {
+        val strips = LinearLayout(paparazzi.context).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(0xFF202124.toInt()) }
+        for ((words, fit) in listOf(
+            listOf("pizzas", "pizza", "🍕") to false,
+            listOf("congratulate", "congratulations", "congratulation", "🎉") to false,
+            listOf("and", "is", "with", "for", ",", "🍕") to true,
+            listOf("❤️") to true,
+        )) strips.addView(ToolbarView(paparazzi.context).apply {
+            applySettings(YboardSettings())
+            setSuggestions(words, if (words.size > 1) 1 else -1, fit)
+        }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+        paparazzi.snapshot(strips)
+    }
+
     @Test fun rgbLights() = paparazzi.snapshot(board(YboardSettings(theme = ThemePresets.amoled.copy(rgbLights = true))))
 
     @Test fun wallpaperColors() = paparazzi.snapshot(board(YboardSettings(theme = ThemePresets.wallpaper)))
@@ -71,24 +93,67 @@ class NewFeatureShots {
         bar.update("לב", EmojiSearch.search("לב"))
     })
 
-    @Test fun emojiPanelWithSearch() = paparazzi.snapshot(board(YboardSettings(theme = ThemePresets.ocean)) { root ->
+    private fun emojiPanel(s: YboardSettings) = paparazzi.snapshot(board(s) { root ->
+        EmojiSearch.load(root.context)
         root.showPanel(EmojiPanel(root.context, {}, {}, {}, {}, {}), null)
     })
+
+    @Test fun emojiPanelWithSearch() = emojiPanel(YboardSettings(theme = ThemePresets.ocean))
+
+    @Test fun emojiPanelHebrew() = emojiPanel(YboardSettings(theme = ThemePresets.light, language = "he"))
+
+    @Test fun emojiPanelWithoutToolbar() = emojiPanel(YboardSettings(toolbar = false))
+
+    /** With the navigation buttons at the side, Android always measures the keyboard twice: for the whole screen, then for its place. */
+    @Test fun emojiTabsInLandscape() {
+        EmojiSearch.load(paparazzi.context)
+        val panel = EmojiPanel(paparazzi.context, {}, {}, {}, {}, {})
+        panel.applyTheme(YboardSettings(haptics = false))
+        fun layOut() {
+            for (width in listOf(2400, 2138)) panel.measure(
+                View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(714, View.MeasureSpec.EXACTLY),
+            )
+            panel.layout(0, 0, 2138, 714)
+        }
+        layOut()
+        val tabs = panel.getChildAt(0) as ViewGroup
+        val list = panel.getChildAt(1) as ListView
+        for (title in listOf("People", "Flags", "Smileys")) {
+            tabs.children.first { it.contentDescription == title }.performClick()
+            layOut()
+            org.junit.Assert.assertEquals(title, (list.getChildAt(0) as TextView).text)
+        }
+        org.junit.Assert.assertEquals("emoji in a row", 2138 / (48 * panel.resources.displayMetrics.density).toInt(), (list.getChildAt(1) as ViewGroup).childCount)
+    }
+
+    @Test fun emojiChoices() {
+        EmojiSearch.load(paparazzi.context)
+        val boxes = LinearLayout(paparazzi.context).apply { orientation = LinearLayout.VERTICAL; setPadding(24, 24, 24, 24) }
+        for ((emoji, theme) in listOf("🙋🏽‍♀️" to ThemePresets.dark, "👍" to ThemePresets.light, "🧟" to ThemePresets.aurora)) {
+            val options = EmojiSearch.list!!.options(emoji)
+            boxes.addView(EmojiChoices(paparazzi.context, options, emoji, YboardSettings(theme = theme)) {}, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { bottomMargin = 36 })
+        }
+        paparazzi.snapshot(boxes)
+    }
 
     @Test fun emojiRanking() {
         EmojiSearch.load(paparazzi.context)
         val heart = EmojiSearch.search("heart")
         org.junit.Assert.assertEquals("❤️", heart.first())
-        org.junit.Assert.assertTrue(EmojiSearch.search("לב").take(3).toString(), "❤️" in EmojiSearch.search("לב").take(3))
+        for (word in listOf("love", "לב", "אהבה")) org.junit.Assert.assertEquals(word, "❤️", EmojiSearch.search(word).first())
         org.junit.Assert.assertEquals("😂", EmojiSearch.search("lol").first())
+        org.junit.Assert.assertEquals("💙", EmojiSearch.search("blue heart").first())
         org.junit.Assert.assertTrue(EmojiSearch.kaomoji(paparazzi.context).size > 100)
         // Emoji suggestions next to typed words.
-        org.junit.Assert.assertEquals("🍕", EmojiSearch.forWord("pizza"))
-        org.junit.Assert.assertEquals("🍕", EmojiSearch.forWord("pizzas"))
-        org.junit.Assert.assertEquals("🍕", EmojiSearch.forWord("פיצה"))
-        org.junit.Assert.assertEquals(null, EmojiSearch.forWord("the"))
-        org.junit.Assert.assertEquals(null, EmojiSearch.forWord("hand"))
-        org.junit.Assert.assertTrue(EmojiSearch.forWord("dog") != null)
+        val expected = mapOf(
+            "pizza" to "🍕", "Pizza" to "🍕", "two pizzas " to "🍕", "פיצה" to "🍕", "והפיצה" to null, "הפיצה" to "🍕",
+            "happy birthday!" to "🎂", "מזל טוב! " to "🎉", "איזה מזל" to "🍀", "יום הולדת" to "🎂", "ice cream" to "🍦", "צ’יפס" to "🍟",
+            "babies" to "👶", "dog" to "🐶", "thank you" to "🙏", "ארה״ב" to "🇺🇸", "לבית ספר" to "🏫",
+            "the" to null, "hand" to null, "rates" to null, "למה" to null, "לספר" to null, "בריאות" to null, "pizza\n" to null, "pizza 🍕 " to null, "pizza🍕" to null, "" to null,
+        )
+        for ((text, emoji) in expected) org.junit.Assert.assertEquals(text, emoji, EmojiSearch.forText(text))
     }
 
     private fun swipePoints() = (0..80).map { i ->

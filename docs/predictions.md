@@ -82,6 +82,10 @@ width at the usual text size. When a mark is likely, it can appear alongside the
 words. Tapping it attaches the mark to the preceding word and leaves a space for
 continued typing.
 
+An emoji for the last word or two can follow the words, like 🍕 after `pizza`. It comes
+from a fixed list of everyday words (`assets/emoji/words.tsv`), not from the model.
+While you are typing the word, the emoji takes the place of the third suggestion.
+
 Swipe geometry and the existing lexicon supply up to 24 plausible matches without
 frequency scores. The model evaluates their conditional word probabilities against the
 sentence in a shared-context batch. The final score is the logarithm of that probability,

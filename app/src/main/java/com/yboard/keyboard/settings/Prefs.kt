@@ -21,6 +21,7 @@ object Prefs {
     private const val KEY_CLIPS = "clips"
     private const val KEY_PASTED_CLIP_TIMESTAMP = "pasted_clip_timestamp"
     private const val KEY_RECENT_EMOJI = "recent_emoji"
+    private const val MAX_RECENT_EMOJI = 32
 
     private var sp: SharedPreferences? = null
     private var clipsFile: SharedPreferences? = null
@@ -86,6 +87,7 @@ object Prefs {
 
     fun recentEmoji() = loadList(sp, KEY_RECENT_EMOJI)
     fun saveRecentEmoji(list: List<String>) = saveList(sp, KEY_RECENT_EMOJI, list)
+    fun addRecentEmoji(emoji: String) = saveRecentEmoji((listOf(emoji) + recentEmoji()).distinct().take(MAX_RECENT_EMOJI))
 }
 
 /** Every text in this file, by its name. */

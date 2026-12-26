@@ -162,12 +162,14 @@ class ToolbarView(context: Context) : View(context) {
         invalidate()
     }
 
-    /** Keep the current suggestions available while the shortcuts are pinned. */
+    /**
+     * Three words, or with [fitToWidth] as many as there is room for. A fourth one is an emoji.
+     * They stay available while the shortcuts are pinned.
+     */
     fun setSuggestions(list: List<String>, primaryIndex: Int, fitToWidth: Boolean = false) {
-        val candidates = if (fitToWidth) list else list.take(3)
-        if (candidates == suggestions && primaryIndex == primary && fitToWidth == fitSuggestions) return
+        if (list == suggestions && primaryIndex == primary && fitToWidth == fitSuggestions) return
         cancelSuggestionPress()
-        suggestions = candidates
+        suggestions = list
         primary = primaryIndex
         fitSuggestions = fitToWidth
         invalidate()
@@ -208,7 +210,7 @@ class ToolbarView(context: Context) : View(context) {
     }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-        setMeasuredDimension(MeasureSpec.getSize(widthMeasureSpec), dp(46f).roundToInt())
+        setMeasuredDimension(MeasureSpec.getSize(widthMeasureSpec), dp(BAR_HEIGHT).roundToInt())
     }
 
     private data class Slot(
@@ -516,29 +518,29 @@ class ToolbarView(context: Context) : View(context) {
     /** Strip text size; a bit smaller when long chips (like email endings) wouldn't fit. */
     private var stripTextSize = 0f
 
-    /** Where the three slots start and end. Equal thirds, unless a long one (like an email) needs more room. */
-    private fun slotEdges(slot: Slot): FloatArray {
-        val l = slot.left
-        val total = (slot.width - dp(2f)).coerceAtLeast(0f)
-        val third = total / 3f
+    /** The widths of [count] words. Equal, unless a long one (like an email) needs more room. */
+    private fun wordWidths(total: Float, count: Int = 3): List<Float> {
+        val even = total / count
         text.typeface = Fonts.medium(context)
-        fun needs(size: Float): FloatArray {
+        fun needs(size: Float): List<Float> {
             text.textSize = size
-            return FloatArray(3) { i ->
+            return List(count) { i ->
                 suggestions.getOrNull(i)?.takeIf { it.isNotEmpty() }?.let { text.measureText(it) + dp(16f) } ?: 0f
             }
         }
         stripTextSize = dp(16.5f)
         var need = needs(stripTextSize)
-        if (need.all { it <= third }) return floatArrayOf(l, l + third, l + 2 * third, l + total)
+        if (need.all { it <= even }) return need.map { even }
         if (need.sum() > total) {
-            stripTextSize *= (total / need.sum()).coerceIn(0.75f, 1f)
+            val scale = total / need.sum()
+            // Next to an emoji, long words are easier to tell apart without the last one.
+            if (scale < 0.75f && count == 3 && suggestions.size > 3) return wordWidths(total, 2)
+            stripTextSize *= scale.coerceIn(0.75f, 1f)
             need = needs(stripTextSize)
         }
         val sum = need.sum()
-        val widths = if (sum <= total) FloatArray(3) { need[it] + (total - sum) / 3f }  // all fit: share the spare room
-        else FloatArray(3) { total * need[it] / sum }                                     // too long: share by length
-        return floatArrayOf(l, l + widths[0], l + widths[0] + widths[1], l + total)
+        return if (sum <= total) need.map { it + (total - sum) / count }  // all fit: share the spare room
+        else need.map { total * it / sum }                                  // too long: share by length
     }
 
     private data class SuggestionCell(val index: Int, val left: Float, val right: Float) {
@@ -546,40 +548,41 @@ class ToolbarView(context: Context) : View(context) {
     }
 
     private fun suggestionCells(slot: Slot): List<SuggestionCell> {
-        if (!fitSuggestions) {
-            val edges = slotEdges(slot)
-            return List(3) { SuggestionCell(it, edges[it], edges[it + 1]) }
-        }
         val available = (slot.width - dp(2f)).coerceAtLeast(0f)
+        if (!fitSuggestions) {
+            val emoji = if (suggestions.size > 3) dp(44f) else 0f
+            var left = slot.left
+            val words = wordWidths((available - emoji).coerceAtLeast(0f)).mapIndexed { index, width ->
+                SuggestionCell(index, left, left + width).also { left = it.right }
+            }
+            return if (emoji > 0f) words + SuggestionCell(3, left, left + emoji) else words
+        }
         stripTextSize = dp(16.5f)
         text.textSize = stripTextSize
         val widths = suggestions.mapIndexed { index, word ->
             text.typeface = if (index == primary) Fonts.medium(context) else Fonts.regular(context)
             max(dp(48f), text.measureText(word) + dp(16f))
         }
-        val mark = suggestions.indexOfLast { it in PredictedPunctuation.marks }
+        // A punctuation mark and an emoji only take the room they need.
+        val small = suggestions.indices.filter { it != primary && suggestions[it].none(Char::isLetterOrDigit) }
         val selected = mutableListOf<Int>()
         var remaining = available
         if (primary in suggestions.indices) {
             selected += primary
             remaining -= min(available, widths[primary])
         }
-        if (mark >= 0 && widths[mark] <= remaining) {
-            selected += mark
-            remaining -= widths[mark]
-        }
         // The first two candidates trade positions to keep the best word prominent.
-        for (index in suggestions.indices) {
-            if (index == primary || index == mark || widths[index] > remaining) continue
+        for (index in small + (suggestions.indices - small.toSet())) {
+            if (index == primary || widths[index] > remaining) continue
             selected += index
             remaining -= widths[index]
         }
         selected.sort()
-        val wordCount = selected.count { it != mark }
+        val wordCount = selected.count { it !in small }
         val extra = if (wordCount > 0) remaining / wordCount else 0f
         var left = if (wordCount > 0) slot.left else slot.left + remaining
         return selected.map { index ->
-            val width = min(available, widths[index]) + if (index == mark) 0f else extra
+            val width = min(available, widths[index]) + if (index in small) 0f else extra
             SuggestionCell(index, left, left + width).also { left = it.right }
         }
     }
@@ -603,13 +606,15 @@ class ToolbarView(context: Context) : View(context) {
             }
             val s = suggestions.getOrNull(i)?.takeIf { it.isNotEmpty() } ?: continue
             text.typeface = if (i == primary) Fonts.medium(context) else Fonts.regular(context)
-            text.textSize = stripTextSize
+            text.textSize = if (isEmoji(s)) dp(20f) else stripTextSize
             text.color = if (i == primary) t.textColor else ThemeRender.withAlpha(t.textColor, 0.85f)
             val label = ellipsize(s, w - dp(10f))
             val fm = text.fontMetrics
             canvas.drawText(label, left + w / 2f, cy - (fm.ascent + fm.descent) / 2f, text)
         }
     }
+
+    private fun isEmoji(s: String) = s !in PredictedPunctuation.marks && s.none(Char::isLetterOrDigit)
 
     private fun ellipsize(s: String, maxW: Float): String {
         if (text.measureText(s) <= maxW) return s

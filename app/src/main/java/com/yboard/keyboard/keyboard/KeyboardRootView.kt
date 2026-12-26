@@ -17,7 +17,12 @@ import kotlin.math.roundToInt
 /** Panels shown in place of the keys (emoji, clipboard, themes, text editing). */
 interface ThemedPanel {
     fun applyTheme(s: YboardSettings)
+    /** The panel takes the place of the bar above the keys too. */
+    val coversBar: Boolean get() = false
 }
+
+/** Height of the toolbar and the autofill bar, in dp. */
+internal const val BAR_HEIGHT = 46f
 
 /** How long switching themes takes to fade over. */
 private const val THEME_FADE_MS = 380L
@@ -158,17 +163,11 @@ class KeyboardRootView(context: Context, private val preview: Boolean) : LinearL
         val s = raw.copy(theme = DynamicColors.resolve(context, raw.theme))
         val from = if (s.theme.id != settings.theme.id) snapshot() else null
         settings = s
-        updateTopBar()
         toolbar.applySettings(s)
         keyboard.applySettings(s)
         (panelView as? ThemedPanel)?.applyTheme(s)
         (searchBar as? ThemedPanel)?.applyTheme(s)
-        panelView?.let { p ->
-            val lp = p.layoutParams
-            if (lp != null && lp.height != keyboard.desiredHeight()) {
-                lp.height = keyboard.desiredHeight(); p.layoutParams = lp
-            }
-        }
+        updateTopBar()
         updateBottomPadding()
         invalidate()
         if (from != null) startFade(from)
@@ -198,6 +197,7 @@ class KeyboardRootView(context: Context, private val preview: Boolean) : LinearL
         keyboard.cancelAllPointers()
         keyboard.visibility = View.INVISIBLE
         toolbar.active = action
+        updateTopBar()
     }
 
     fun closePanel() {
@@ -205,6 +205,7 @@ class KeyboardRootView(context: Context, private val preview: Boolean) : LinearL
         panelView = null
         keyboard.visibility = View.VISIBLE
         toolbar.active = null
+        updateTopBar()
     }
 
     /** A bar shown above the keys in place of the toolbar (used by emoji search). */
@@ -231,10 +232,15 @@ class KeyboardRootView(context: Context, private val preview: Boolean) : LinearL
         updateTopBar()
     }
 
-    /** One bar above the keys: emoji search, else autofill chips, else the toolbar. */
+    /** One bar above the keys: emoji search, else autofill chips, else the toolbar. A panel can take its place. */
     private fun updateTopBar() {
         val autofill = searchBar == null && autofillBar.hasChips
-        autofillBar.visibility = if (autofill) View.VISIBLE else View.GONE
-        toolbar.visibility = if (settings.toolbar && searchBar == null && !autofill) View.VISIBLE else View.GONE
+        val tools = settings.toolbar && searchBar == null && !autofill
+        val covered = (panelView as? ThemedPanel)?.coversBar == true
+        autofillBar.visibility = if (autofill && !covered) View.VISIBLE else View.GONE
+        toolbar.visibility = if (tools && !covered) View.VISIBLE else View.GONE
+        val panel = panelView ?: return
+        val height = keyboard.desiredHeight() + if (covered && (autofill || tools)) (BAR_HEIGHT * density).roundToInt() else 0
+        if (panel.layoutParams.height != height) panel.layoutParams = panel.layoutParams.apply { this.height = height }
     }
 }

@@ -83,6 +83,6 @@ class AutofillBar(context: Context) : LinearLayout(context) {
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         // Same height as the toolbar, so the keys don't jump.
-        super.onMeasure(widthMeasureSpec, MeasureSpec.makeMeasureSpec(dp(46f), MeasureSpec.EXACTLY))
+        super.onMeasure(widthMeasureSpec, MeasureSpec.makeMeasureSpec(dp(BAR_HEIGHT), MeasureSpec.EXACTLY))
     }
 }

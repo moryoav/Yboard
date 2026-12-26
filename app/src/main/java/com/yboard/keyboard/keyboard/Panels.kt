@@ -7,7 +7,6 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.Typeface
-import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.os.Handler
@@ -17,12 +16,7 @@ import android.util.TypedValue
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
-import android.view.ViewGroup
-import android.widget.AbsListView
-import android.widget.BaseAdapter
-import android.widget.GridView
 import android.widget.HorizontalScrollView
-import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.SeekBar
@@ -34,7 +28,6 @@ import com.yboard.keyboard.settings.KeyboardTheme
 import com.yboard.keyboard.settings.Prefs
 import com.yboard.keyboard.settings.ThemePresets
 import com.yboard.keyboard.settings.YboardSettings
-import com.yboard.keyboard.text.EmojiSearch
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -43,268 +36,19 @@ import kotlin.math.roundToInt
 
 private fun View.dp(v: Float): Int = (v * resources.displayMetrics.density).roundToInt()
 
-private fun rounded(color: Int, radius: Float): Drawable =
+internal fun rounded(color: Int, radius: Float): Drawable =
     GradientDrawable().apply { cornerRadius = radius; setColor(color) }
 
-private fun keyFill(t: KeyboardTheme, functional: Boolean): Int {
+internal fun keyFill(t: KeyboardTheme, functional: Boolean): Int {
     if (t.keyStyle == KeyStyle.FLAT) return ThemeRender.withAlpha(t.textColor, 0.12f)
     val base = if (functional) t.specialKeyColor else t.keyColor
     return ThemeRender.withAlpha(base, max(t.keyOpacity, 0.18f))
 }
 
 /** Text size in sp, and the keyboard's UI font (Google Sans). */
-private fun TextView.sp(v: Float) {
+internal fun TextView.sp(v: Float) {
     setTextSize(TypedValue.COMPLEX_UNIT_SP, v)
     typeface = Fonts.regular(context)
-}
-
-// ---------------------------------------------------------------- emoji
-
-@SuppressLint("ViewConstructor")
-class EmojiPanel(
-    context: Context,
-    private val onEmoji: (String) -> Unit,
-    private val onBackspace: () -> Unit,
-    private val onSpace: () -> Unit,
-    private val onClose: () -> Unit,
-    private val onSearch: () -> Unit,
-) : LinearLayout(context), ThemedPanel {
-
-    private val tabs = LinearLayout(context)
-    private val searchButton = ImageView(context)
-    private val grid = GridView(context)
-    private val bottom = LinearLayout(context)
-    private val abc = TextView(context)
-    private val space = View(context)
-    private val back = ImageView(context)
-    private val tabViews = ArrayList<TextView>()
-    private var settings = Prefs.current
-    private val recents = Prefs.recentEmoji()
-    private val kaomojiTab = EmojiData.categories.size + 1
-    private var current = 0
-    private var items: List<String> = emptyList()
-    private val handler = Handler(Looper.getMainLooper())
-    private val repeat = object : Runnable {
-        override fun run() { onBackspace(); handler.postDelayed(this, 60L) }
-    }
-
-    private val adapter = object : BaseAdapter() {
-        override fun getCount() = items.size
-        override fun getItem(position: Int) = items[position]
-        override fun getItemId(position: Int) = position.toLong()
-        override fun getView(position: Int, convertView: View?, parent: ViewGroup?): View {
-            val tv = (convertView as? TextView) ?: TextView(context).apply {
-                gravity = Gravity.CENTER
-                maxLines = 1
-                ellipsize = TextUtils.TruncateAt.END
-                layoutParams = AbsListView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48f))
-            }
-            val kao = current == kaomojiTab
-            tv.sp(if (kao) 15f else 27f)
-            tv.setTextColor(settings.theme.textColor)
-            tv.text = items[position]
-            return tv
-        }
-    }
-
-    init {
-        orientation = VERTICAL
-        tabs.orientation = HORIZONTAL
-        tabs.gravity = Gravity.CENTER_VERTICAL
-        searchButton.setImageDrawable(ContextCompat.getDrawable(context, R.drawable.ic_search))
-        searchButton.scaleType = ImageView.ScaleType.CENTER_INSIDE
-        searchButton.setPadding(dp(8f), dp(8f), dp(8f), dp(8f))
-        searchButton.setOnClickListener { onSearch() }
-        tabs.addView(searchButton, LayoutParams(dp(42f), dp(38f)).apply { setMargins(dp(4f), dp(4f), dp(2f), dp(2f)) })
-        val icons = listOf("🕘") + EmojiData.categories.map { it.icon } + listOf("ツ")
-        icons.forEachIndexed { i, icon ->
-            val tv = TextView(context).apply {
-                text = icon
-                gravity = Gravity.CENTER
-                sp(if (i == kaomojiTab) 16f else 19f)
-                setOnClickListener { select(i) }
-            }
-            tabViews.add(tv)
-            tabs.addView(tv, LayoutParams(0, dp(38f), 1f).apply { setMargins(dp(1f), dp(4f), dp(1f), dp(2f)) })
-        }
-        addView(tabs, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
-
-        grid.stretchMode = GridView.STRETCH_COLUMN_WIDTH
-        grid.selector = ColorDrawable(0)
-        grid.isVerticalScrollBarEnabled = false
-        grid.adapter = adapter
-        grid.setOnItemClickListener { _, _, pos, _ ->
-            val e = items.getOrNull(pos) ?: return@setOnItemClickListener
-            onEmoji(e)
-            if (current != kaomojiTab) {
-                recents.remove(e); recents.add(0, e)
-                while (recents.size > 32) recents.removeAt(recents.size - 1)
-                Prefs.saveRecentEmoji(recents)
-            }
-        }
-        addView(grid, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
-
-        bottom.orientation = HORIZONTAL
-        bottom.setPadding(dp(4f), dp(4f), dp(4f), dp(6f))
-        abc.text = "ABC"
-        abc.gravity = Gravity.CENTER
-        abc.sp(14f)
-        abc.setOnClickListener { onClose() }
-        space.setOnClickListener { onSpace() }
-        back.setImageDrawable(ContextCompat.getDrawable(context, R.drawable.ic_backspace))
-        back.scaleType = ImageView.ScaleType.CENTER_INSIDE
-        back.setPadding(dp(10f), dp(10f), dp(10f), dp(10f))
-        back.setOnTouchListener { v, ev ->
-            when (ev.actionMasked) {
-                MotionEvent.ACTION_DOWN -> { v.isPressed = true; onBackspace(); handler.postDelayed(repeat, 400L) }
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> { v.isPressed = false; handler.removeCallbacks(repeat) }
-            }
-            true
-        }
-        bottom.addView(abc, LayoutParams(0, dp(44f), 1.6f).apply { setMargins(dp(3f), 0, dp(3f), 0) })
-        bottom.addView(space, LayoutParams(0, dp(44f), 5f).apply { setMargins(dp(3f), 0, dp(3f), 0) })
-        bottom.addView(back, LayoutParams(0, dp(44f), 1.6f).apply { setMargins(dp(3f), 0, dp(3f), 0) })
-        addView(bottom, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
-
-        select(if (recents.isEmpty()) 1 else 0)
-    }
-
-    private fun select(i: Int) {
-        current = i
-        items = when (i) {
-            0 -> recents.toList()
-            kaomojiTab -> EmojiSearch.kaomoji(context)
-            else -> EmojiData.categories[i - 1].emojis
-        }
-        grid.numColumns = if (i == kaomojiTab) 3 else 8
-        adapter.notifyDataSetChanged()
-        grid.setSelection(0)
-        styleTabs()
-    }
-
-    private fun styleTabs() {
-        val t = settings.theme
-        tabViews.forEachIndexed { i, tv ->
-            tv.alpha = if (i == current) 1f else 0.55f
-            tv.setTextColor(t.textColor)
-            tv.background = if (i == current) rounded(ThemeRender.withAlpha(t.accentColor, 0.3f), dp(19f).toFloat()) else null
-        }
-    }
-
-    override fun applyTheme(s: YboardSettings) {
-        settings = s
-        val t = s.theme
-        val r = dp(t.cornerRadius).toFloat()
-        abc.setTextColor(t.textColor)
-        abc.typeface = ThemeRender.typeface(context, t)
-        abc.background = rounded(keyFill(t, true), r)
-        space.background = rounded(keyFill(t, false), r)
-        back.background = rounded(keyFill(t, true), r)
-        back.imageTintList = ColorStateList.valueOf(t.textColor)
-        searchButton.imageTintList = ColorStateList.valueOf(t.textColor)
-        searchButton.background = rounded(keyFill(t, true), dp(19f).toFloat())
-        styleTabs()
-        adapter.notifyDataSetChanged()
-    }
-
-    override fun onDetachedFromWindow() {
-        super.onDetachedFromWindow()
-        handler.removeCallbacks(repeat)
-    }
-}
-
-/**
- * Shown above the keys while searching emoji: a search box (filled by typing on the keys)
- * and a row of matching emoji.
- */
-@SuppressLint("ViewConstructor")
-class EmojiSearchBar(
-    context: Context,
-    private val onPick: (String) -> Unit,
-    private val onBack: () -> Unit,
-) : LinearLayout(context), ThemedPanel {
-
-    private val backButton = ImageView(context)
-    private val queryView = TextView(context)
-    private val results = LinearLayout(context)
-    private val scroll = HorizontalScrollView(context)
-    private val message = TextView(context)
-    private var settings = Prefs.current
-    private var query = ""
-    private var found: List<String> = emptyList()
-
-    init {
-        orientation = VERTICAL
-        val top = LinearLayout(context).apply {
-            orientation = HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(6f), dp(6f), dp(10f), dp(2f))
-        }
-        backButton.setImageDrawable(ContextCompat.getDrawable(context, R.drawable.ic_back))
-        backButton.scaleType = ImageView.ScaleType.CENTER_INSIDE
-        backButton.setPadding(dp(8f), dp(8f), dp(8f), dp(8f))
-        backButton.setOnClickListener { onBack() }
-        top.addView(backButton, LayoutParams(dp(40f), dp(40f)))
-        queryView.sp(16f)
-        queryView.maxLines = 1
-        queryView.ellipsize = TextUtils.TruncateAt.START
-        queryView.gravity = Gravity.CENTER_VERTICAL
-        queryView.setPadding(dp(16f), 0, dp(16f), 0)
-        top.addView(queryView, LayoutParams(0, dp(40f), 1f).apply { leftMargin = dp(6f) })
-        addView(top, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
-
-        results.orientation = HORIZONTAL
-        results.setPadding(dp(8f), 0, dp(8f), 0)
-        scroll.isHorizontalScrollBarEnabled = false
-        scroll.addView(results)
-        val bottomRow = android.widget.FrameLayout(context)
-        bottomRow.addView(scroll, android.widget.FrameLayout.LayoutParams(
-            android.widget.FrameLayout.LayoutParams.MATCH_PARENT, dp(50f)))
-        message.sp(13f)
-        message.gravity = Gravity.CENTER
-        bottomRow.addView(message, android.widget.FrameLayout.LayoutParams(
-            android.widget.FrameLayout.LayoutParams.MATCH_PARENT, dp(50f)))
-        addView(bottomRow, LayoutParams(LayoutParams.MATCH_PARENT, dp(50f)))
-        update("", emptyList())
-    }
-
-    fun update(q: String, list: List<String>) {
-        query = q
-        found = list
-        render()
-    }
-
-    private fun render() {
-        val t = settings.theme
-        val he = settings.activeLanguage == "he"
-        queryView.text = if (query.isEmpty()) (if (he) "חיפוש אימוג'י" else "Search emoji") else query
-        queryView.setTextColor(if (query.isEmpty()) ThemeRender.withAlpha(t.textColor, 0.55f) else t.textColor)
-        results.removeAllViews()
-        found.forEach { e ->
-            results.addView(TextView(context).apply {
-                text = e
-                sp(26f)
-                gravity = Gravity.CENTER
-                setPadding(dp(7f), 0, dp(7f), 0)
-                setOnClickListener { onPick(e) }
-            }, LayoutParams(LayoutParams.WRAP_CONTENT, dp(50f)))
-        }
-        scroll.scrollTo(0, 0)
-        message.visibility = if (found.isEmpty()) View.VISIBLE else View.GONE
-        message.text = when {
-            query.isBlank() -> if (he) "הקלידו מילה, למשל: לב" else "Type a word, like: heart"
-            else -> if (he) "לא נמצאו אימוג'י" else "No emoji found"
-        }
-        message.setTextColor(ThemeRender.withAlpha(t.textColor, 0.6f))
-    }
-
-    override fun applyTheme(s: YboardSettings) {
-        settings = s
-        val t = s.theme
-        backButton.imageTintList = ColorStateList.valueOf(t.textColor)
-        queryView.background = rounded(keyFill(t, false), dp(20f).toFloat())
-        render()
-    }
 }
 
 // ------------------------------------------------------------- clipboard

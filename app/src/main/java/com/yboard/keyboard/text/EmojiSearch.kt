@@ -3,13 +3,8 @@ package com.yboard.keyboard.text
 import android.content.Context
 import android.graphics.Paint
 
-/**
- * Emoji search in English and Hebrew, using Unicode CLDR keywords
- * (`assets/emoji/keywords.tsv`: emoji, English keywords, Hebrew keywords).
- */
+/** Finds emoji by English and Hebrew words, using Unicode CLDR keywords and a list of everyday words. */
 object EmojiSearch {
-    private class Entry(val emoji: String, val en: List<String>, val he: List<String>)
-
     /** The most-used emoji (roughly Unicode's emoji frequency ranking), most popular first. */
     private val popularity: Map<String, Int> = (
         "😂 ❤️ 🤣 👍 😭 🙏 😘 🥰 😍 😊 🎉 😁 💕 🥺 😅 🔥 ☺️ 🤦 ♥️ 🤷 🙄 😆 🤗 😉 🎂 🤔 👏 🙂 😳 🥳 " +
@@ -18,83 +13,75 @@ object EmojiSearch {
             "🎁 💥 🙋 ☹️ 😑 🥴 👈 💩 ✅ 👋 🤍 🧡 💛 🤎"
         ).split(' ').filter { it.isNotBlank() }.withIndex().associate { it.value to it.index }
 
-    @Volatile private var entries: List<Entry>? = null
-    /** Whole keyword -> best emoji, for suggesting an emoji next to a typed word. */
+    /** All emoji of this phone, or null as long as [load] has not finished. */
+    @Volatile var list: EmojiList? = null
+        private set
+    /** Everyday word or two -> the emoji people mean by it (`assets/emoji/words.tsv`). */
     @Volatile private var byWord: Map<String, String> = emptyMap()
-
-    // Keywords too vague to suggest an emoji for.
-    private val vague = setOf(
-        "face", "hand", "man", "woman", "person", "people", "sign", "symbol", "button", "mark", "flag", "word",
-        "text", "small", "large", "big", "new", "top", "one", "two", "three", "the", "and", "for", "you", "not",
-        "can", "boy", "girl", "body", "part", "other", "object", "place", "time", "free", "open", "back", "end",
-        "up", "down", "left", "right", "on", "off", "out", "no", "ok", "go", "all", "her", "his", "him", "she",
-        "פנים", "יד", "סימן", "כפתור", "דגל", "אדם", "איש", "אישה", "של", "את", "על", "עם", "לא", "כן", "זה",
-    )
+    /** Words that only look like one of [byWord] with a prefix or an ending. */
+    @Volatile private var notWords: Set<String> = emptySet()
     @Volatile private var kaomoji: List<String>? = null
     private val glyphPaint = Paint()
 
     /** Call off the main thread. */
+    @Synchronized
     fun load(context: Context) {
-        if (entries != null) return
-        entries = try {
-            context.assets.open("emoji/keywords.tsv").bufferedReader(Charsets.UTF_8).useLines { lines ->
-                lines.mapNotNull { line ->
-                    val parts = line.split('\t')
-                    if (parts.size < 2) return@mapNotNull null
-                    // Skip emoji this phone can't draw yet (newer than its emoji font).
-                    if (!glyphPaint.hasGlyph(parts[0])) return@mapNotNull null
-                    Entry(
-                        parts[0],
-                        parts[1].split('|').filter { it.isNotBlank() },
-                        parts.getOrNull(2)?.split('|')?.filter { it.isNotBlank() } ?: emptyList(),
-                    )
-                }.toList()
-            }
+        if (list != null) return
+        list = try {
+            readWords(context)
+            open(context, "keywords.tsv").useLines { EmojiList(it, glyphPaint::hasGlyph) }
         } catch (e: Exception) {
-            emptyList()
+            EmojiList(emptySequence()) { false }
         }
-        byWord = buildWordMap(entries.orEmpty())
     }
 
-    private fun buildWordMap(all: List<Entry>): Map<String, String> {
-        // For each single-word keyword: the emoji whose own name is that word wins, then the most popular.
-        data class Pick(val emoji: String, val rank: Int)
-        val best = HashMap<String, Pick>()
-        all.forEachIndexed { order, e ->
-            for ((i, k) in (e.en + e.he).withIndex()) {
-                val w = k.lowercase()
-                if (' ' in w || w in vague) continue
-                val isName = i == 0 || i == e.en.size
-                val rank = (if (isName) 0 else 100000) + (popularity[e.emoji] ?: 999) * 100 + order.coerceAtMost(99)
-                val cur = best[w]
-                if (cur == null || rank < cur.rank) best[w] = Pick(e.emoji, rank)
-            }
+    private fun open(context: Context, file: String) = context.assets.open("emoji/$file").bufferedReader(Charsets.UTF_8)
+
+    /** Rows: an emoji, its English words, its Hebrew words. The row "-" holds [notWords]. */
+    private fun readWords(context: Context) {
+        val words = HashMap<String, String>()
+        open(context, "words.tsv").forEachLine { line ->
+            val parts = line.split('\t')
+            val row = parts.drop(1).flatMap { it.split('|') }.filter { it.isNotEmpty() }
+            if (parts[0] == "-") notWords = row.toSet()
+            else if (glyphPaint.hasGlyph(parts[0])) row.forEach { words[it] = parts[0] }
         }
-        return best.mapValues { it.value.emoji }
+        byWord = words
     }
 
-    /** An emoji for a typed word ("pizza" -> 🍕, "לב" -> ❤️), or null. */
-    fun forWord(word: String): String? {
-        val w = word.trim().lowercase().trim('\'', '’', '"')
-        val hebrew = w.any { it in '\u0590'..'\u05FF' }
-        if (w.length < (if (hebrew) 2 else 3) || w in vague) return null
-        val map = byWord
-        map[w]?.let { return it }
-        if (!hebrew) {
-            if (w.endsWith("es")) map[w.dropLast(2)]?.let { return it }
-            if (w.endsWith("s")) map[w.dropLast(1)]?.let { return it }
-        } else {
-            // Hebrew prefixes: ו ה ב ל מ ש כ ("והפיצה" -> "פיצה")
-            if (w.length > 3 && w[0] in "והבלמשכ") map[w.substring(1)]?.let { return it }
-        }
-        return null
+    /** [emoji] in the look the user chose for people and hands. */
+    fun withLook(emoji: String, look: EmojiLook): String = list?.withLook(emoji, look) ?: emoji
+
+    /** The emoji for the last word or two of [text] ("so happy" -> 😊, "מזל טוב!" -> 🎉), or null. */
+    fun forText(text: String): String? {
+        val words = text.trimEnd(' ').takeLast(60).split(' ', '\n').takeLast(2).map(::plain)
+        return forWord(words.joinToString(" ")) ?: forWord(words.last())
     }
 
-    val isLoaded: Boolean get() = entries != null
+    private fun plain(word: String) = word.trim { it in ".,!?;:…()\"“”„״'’׳" }.lowercase()
+        .replace('’', '\'').replace('׳', '\'').filter { it != '"' && it != '״' }
+
+    /** As it is in the list, in the plural ("pizzas") or with ה, ו, ב or ל before it ("הפיצה"). */
+    private fun forWord(word: String): String? {
+        if (word in notWords) return null
+        byWord[word]?.let { return it }
+        if (word.length < 4) return null
+        return when {
+            word[0] in "הובל" -> byWord[word.drop(1)]
+            word.endsWith("ies") -> byWord[word.dropLast(3) + "y"] ?: byWord[word.dropLast(1)]
+            word.endsWith("es") && word.dropLast(2).endsWithAny("s", "x", "z", "ch", "sh", "o") -> byWord[word.dropLast(2)]
+            word.endsWith("s") -> byWord[word.dropLast(1)]
+            else -> null
+        }
+    }
+
+    private fun String.endsWithAny(vararg ends: String) = ends.any(::endsWith)
+
+    val isLoaded: Boolean get() = list != null
 
     fun search(query: String, limit: Int = 40): List<String> {
         val q = query.trim().lowercase()
-        val all = entries ?: return emptyList()
+        val all = list?.entries ?: return emptyList()
         if (q.isEmpty()) return emptyList()
         // Rank: how well a keyword matches, then whether the emoji's own name has the word,
         // then shorter (simpler) names first — so "heart" gives ❤️ before 💘.
@@ -126,15 +113,17 @@ object EmojiSearch {
             val nameLen = names.minOfOrNull { it.length } ?: 99
             hits.add(Hit(e.emoji, best - bonus, nameLen, order))
         }
-        return hits.sortedWith(compareBy<Hit>({ it.score }, { popularity[it.emoji] ?: 999 }, { it.nameLen }, { it.order }))
-            .take(limit).map { it.emoji }
+        val found = hits.sortedWith(compareBy<Hit>({ it.score }, { popularity[it.emoji] ?: 999 }, { it.nameLen }, { it.order }))
+            .map { it.emoji }
+        // For an everyday word, what people mean by it goes first ("love" -> ❤️, not 🏩).
+        return (listOfNotNull(forWord(q.replace('’', '\'').replace('׳', '\''))) + found).distinct().take(limit)
     }
 
     /** Kaomoji from `assets/emoji/kaomoji.txt` (lines starting with '#' are category titles). */
     fun kaomoji(context: Context): List<String> {
         kaomoji?.let { return it }
         val list = try {
-            context.assets.open("emoji/kaomoji.txt").bufferedReader(Charsets.UTF_8).useLines { lines ->
+            open(context, "kaomoji.txt").useLines { lines ->
                 lines.map { it.trimEnd() }.filter { it.isNotEmpty() && !it.startsWith("#") }.toList()
             }
         } catch (e: Exception) {

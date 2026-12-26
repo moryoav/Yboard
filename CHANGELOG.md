@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.39.0
+
+- Added all the emoji your phone can show: up to 1,900 instead of 650. They are in one long list, with your recent ones on top and a tab for every category.
+- Made room for more of them at once: nine in a row, with the search and the tabs in place of the toolbar. The keyboard keeps its height.
+- Added skin tones, woman and man. Hold an emoji that has a small mark in its corner, then slide to the one you want, or let go and tap it. Your choice counts for all emoji from then on.
+- Added an emoji to the strip for the word you just wrote, like 🍕 for “pizza” or “פיצה”. A tap adds it after the word. To switch this off, open Typing → Emoji suggestions.
+- The emoji screen and the search now vibrate and click like the keys, and what you touch lights up.
+- The emoji search shows your recent emoji before you type, and “love” and “לב” find ❤️ first.
+
 ## 1.38.0
 
 - Updates now download in the background. The download continues when you leave the page or close Yboard, and a notification tells you when the update is ready. Tap it to install. If you stay on the page, the installation opens by itself, as before.

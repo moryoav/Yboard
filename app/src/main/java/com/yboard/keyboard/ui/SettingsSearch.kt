@@ -97,6 +97,7 @@ object SettingsIndex {
         // Typing
         SettingEntry("Word suggestions", Screen.TYPING, "$TYPING › Suggestions", "suggestions strip words הצעות"),
         SettingEntry("Next-word predictions", Screen.TYPING, "$TYPING › Suggestions", "predict next word"),
+        SettingEntry("Emoji suggestions", Screen.TYPING, "$TYPING › Suggestions", "emoji word pizza strip אימוג'י"),
         SettingEntry(GEMMA, Screen.TYPING, TYPING, "local predictions llm ai model offline download typing swipe prediction context"),
         SettingEntry("Email helpers", Screen.TYPING, "$TYPING › Email & forms", "email address @ .com gmail מייל"),
         SettingEntry("Form filling", Screen.TYPING, "$TYPING › Email & forms", "autofill form completion passwords login sms codes otp name address phone card google סיסמה כתובת טפסים"),

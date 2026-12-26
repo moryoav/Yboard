@@ -83,6 +83,7 @@ import com.yboard.keyboard.stickers.StickerImage
 import com.yboard.keyboard.stickers.StickerRequestGate
 import com.yboard.keyboard.keyboard.StickerPanel
 import java.util.concurrent.Executors
+import kotlin.concurrent.thread
 import kotlin.math.abs
 import org.json.JSONArray
 import org.json.JSONObject
@@ -523,6 +524,7 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
         applySystemBarChoice()
         applyBlur()
         updateSuggestions()
+        refreshEmojiSearch()
         if (s.sound && s.soundStyle != "system") KeySounds.warmUp(this)
     }
 
@@ -643,19 +645,30 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
         return (ls.cursor == null || ls.cursor == (target.cursor ?: selEnd)) && target.before == ls.word
     }
 
-    private fun showStrip(words: List<String>, primary: Int, source: String, fitToWidth: Boolean = false) {
+    /** An [emoji] goes after the words. */
+    private fun showStrip(words: List<String>, primary: Int, source: String, fitToWidth: Boolean = false, emoji: String? = null) {
         if (replacement != null) root?.toolbar?.cancelSuggestionPress()
         replacement = null
         stripBefore = suggestionText ?: currentInputConnection?.getTextBeforeCursor(SentenceContext.READ_LIMIT, 0)?.toString()
         stripCursor = selEnd
         modelNote = false
-        slotWords = words
-        slotDisplay = words
-        emojiSlot = -1
+        slotWords = words + listOfNotNull(emoji)
+        slotDisplay = slotWords
+        emojiSlot = if (emoji == null) -1 else words.size
         emailChips = emptyList()
-        root?.toolbar?.setSuggestions(words, primary, fitToWidth)
-        traceStrip(source, words, primary, stripBefore)
+        root?.toolbar?.setSuggestions(slotWords, primary, fitToWidth)
+        traceStrip(source, slotWords, primary, stripBefore)
     }
+
+    /** The swiped word between the others it could be. */
+    private fun showSwipeStrip(swipe: SwipeCommit) = showStrip(
+        listOf(swipe.others.getOrElse(0) { "" }, swipe.word, swipe.others.getOrElse(1) { "" }), 1, "glide",
+        emoji = emojiFor(swipe.before + swipe.word),
+    )
+
+    /** An emoji for the last word of [text]. */
+    private fun emojiFor(text: String): String? =
+        if (settings.emojiSuggest) EmojiSearch.forText(text)?.let { EmojiSearch.withLook(it, settings.emojiLook) } else null
 
     private fun traceStrip(source: String, words: List<String>, primary: Int, before: String? = null) {
         typingTrace()?.strip(source, words, primary, before, selEnd)
@@ -759,7 +772,7 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
         val prediction = qwenResult?.takeIf { qwenInput == input }
         val mark = prediction?.let { PredictedPunctuation.best(input.before, it.candidates, it.punctuation) }
             ?.takeIf { PredictedPunctuation.canInsertBefore(currentInputConnection?.getTextAfterCursor(1, 0)?.firstOrNull()) }
-        return renderTypingStrip("", words, "next_word", mark)
+        return renderTypingStrip("", input.before, words, "next_word", mark)
     }
 
     private fun renderTypingSuggestions(prefix: String, before: String, model: List<ScoredWord> = emptyList()): Boolean {
@@ -773,13 +786,16 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
         if (corrections.isNotEmpty()) {
             val mixed = (corrections.take(1) + completions.take(1) + corrections.drop(1) + completions.drop(1))
                 .distinctBy(Dictionary::normalize)
-            return renderTypingStrip(prefix, mixed, "spelling")
+            return renderTypingStrip(prefix, before, mixed, "spelling")
         }
-        return renderTypingStrip(prefix, completions, if (prefix.isEmpty()) "next_word" else "completion")
+        return renderTypingStrip(prefix, before, completions, if (prefix.isEmpty()) "next_word" else "completion")
     }
 
-    private fun renderTypingStrip(prefix: String, words: List<String>, source: String, punctuation: String? = null): Boolean {
-        if (words.isEmpty() && punctuation == null) return false
+    private fun renderTypingStrip(
+        prefix: String, before: String, words: List<String>, source: String, punctuation: String? = null,
+    ): Boolean {
+        val emoji = emojiFor(before)
+        if (words.isEmpty() && punctuation == null && emoji == null) return false
         if (root?.toolbar?.suggestionTouchActive == true) {
             val round = localRound
             main.postDelayed({ if (round == localRound) updateSuggestions() }, 32)
@@ -795,9 +811,11 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
         typedSlot = -1
         if (nextWord) {
             val ordered = if (cased.size >= 2) listOf(cased[1], cased[0]) + cased.drop(2) else cased
-            showStrip(ordered + listOfNotNull(punctuation), minOf(cased.size, 2) - 1, source, fitToWidth = true)
+            showStrip(ordered + listOfNotNull(punctuation), minOf(cased.size, 2) - 1, source, fitToWidth = true, emoji)
         } else {
-            showStrip(listOf(cased.getOrElse(1) { "" }, cased[0], cased.getOrElse(2) { "" }), 1, source)
+            // An emoji takes the place of the third word.
+            val shown = listOf(1, 0, 2).map { cased.getOrElse(it) { "" } }.take(if (emoji == null) 3 else 2)
+            showStrip(shown, 1, source, emoji = emoji)
         }
         return true
     }
@@ -941,9 +959,8 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
         if ((insideWord || revisitWordEnd == selEnd && selEnd >= 0) && showWordReplacement()) return
         if (!settings.suggestions) { cancelAiPredictions(); clearStrip(); return }
         if (swipeWordBeforeCursor()) {
-            val swipe = lastSwipe!!
             currentWord = ""
-            showStrip(listOf(swipe.others.getOrElse(0) { "" }, swipe.word, swipe.others.getOrElse(1) { "" }), 1, "glide")
+            showSwipeStrip(lastSwipe!!)
             return
         }
         lastSwipe = null
@@ -1677,8 +1694,7 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
                 updateAutoShift()
                 recognizeNextSwipe()
             } else if (suggestionsAllowed) {
-                val others = alternatives.drop(1)
-                showStrip(listOf(others.getOrElse(0) { "" }, word, others.getOrElse(1) { "" }), 1, "glide")
+                showSwipeStrip(lastSwipe!!)
             } else {
                 updateSuggestions()
             }
@@ -1765,12 +1781,15 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
             return
         }
         if (index == emojiSlot) {
-            // Keep the word, add the emoji after it: "pizza 🍕 "
-            val after = ic.getTextBeforeCursor(1, 0)
-            val space = if (!after.isNullOrEmpty() && !after.last().isWhitespace()) " " else ""
-            commitSpacedSuggestion(ic, "$space$word")
-            addRecentEmoji(word)
-            lastSwipe = null
+            // Keeps the word and adds the emoji after it: "pizza 🍕 "
+            val target = learningTarget(ic, captureNewWord = true)
+            val afterWord = stripBefore?.lastOrNull()?.isWhitespace() == false
+            if (afterWord) finishWord("", target)
+            val inserted = if (afterWord) " $word" else word
+            if (commitSpacedSuggestion(ic, inserted)) trackLearningEdit(target, "$inserted ")
+            Prefs.addRecentEmoji(word)
+            currentWord = ""
+            updateSuggestions()
             return
         }
         if (word in PredictedPunctuation.marks) {
@@ -2223,25 +2242,31 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
         session.start()
     }
 
-    private fun addRecentEmoji(e: String) {
-        val recents = Prefs.recentEmoji()
-        recents.remove(e); recents.add(0, e)
-        while (recents.size > 32) recents.removeAt(recents.size - 1)
-        Prefs.saveRecentEmoji(recents)
+    private fun commitEmoji(e: String, source: String) {
+        lastSwipe = null
+        commitPanelText(e, source)
+        if (e !in EmojiSearch.kaomoji(this)) Prefs.addRecentEmoji(e)
     }
 
     private fun openEmoji() {
         val r = root ?: return
         if (swipePending) cancelAiPredictions()
-        r.showPanel(EmojiPanel(
+        val panel = EmojiPanel(
             this,
-            onEmoji = { e -> lastSwipe = null; commitPanelText(e, "emoji") },
+            onEmoji = { e -> commitEmoji(e, "emoji") },
             onBackspace = { handleBackspace() },
             onSpace = { handleSpace() },
             onClose = { r.closePanel() },
             onSearch = { openEmojiSearch() },
-        ), ToolbarShortcut.EMOJI.takeIf { it !in r.settings.toolbarShortcuts.hidden })
+        )
+        r.showPanel(panel, ToolbarShortcut.EMOJI.takeIf { it !in r.settings.toolbarShortcuts.hidden })
         clearStrip()
+        onceEmojiLoaded { panel.fill() }
+    }
+
+    /** Right after the keyboard starts, the list of emoji may still be on its way. */
+    private fun onceEmojiLoaded(action: () -> Unit) {
+        if (!EmojiSearch.isLoaded) thread { EmojiSearch.load(this); main.post(action) }
     }
 
     // ------------------------------------------------------- emoji search
@@ -2252,7 +2277,7 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
         emojiQuery = ""
         val bar = EmojiSearchBar(
             this,
-            onPick = { e -> commitPanelText(e, "emoji_search"); addRecentEmoji(e) },
+            onPick = { e -> commitEmoji(e, "emoji_search") },
             onBack = { closeEmojiSearch(reopenPanel = true) },
         )
         emojiSearchBar = bar
@@ -2262,7 +2287,7 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
         refreshLayout()
         updateGesture()
         clearStrip()
-        if (!EmojiSearch.isLoaded) worker.execute { EmojiSearch.load(this); main.post { refreshEmojiSearch() } }
+        onceEmojiLoaded { refreshEmojiSearch() }
         refreshEmojiSearch()
     }
 
@@ -2275,8 +2300,12 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
         if (reopenPanel) openEmoji() else updateSuggestions()
     }
 
+    /** The recent emoji as long as nothing is typed. */
+    private fun foundEmoji(): List<String> = if (emojiQuery.isBlank()) Prefs.recentEmoji()
+        else EmojiSearch.search(emojiQuery).map { EmojiSearch.withLook(it, settings.emojiLook) }.distinct()
+
     private fun refreshEmojiSearch() {
-        emojiSearchBar?.update(emojiQuery, EmojiSearch.search(emojiQuery))
+        emojiSearchBar?.update(emojiQuery, foundEmoji())
     }
 
     /** While searching emoji, letters go into the search box instead of the app. */
@@ -2286,9 +2315,7 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
             KeyType.SPACE -> if (emojiQuery.isNotEmpty() && !emojiQuery.endsWith(" ")) emojiQuery += " "
             KeyType.BACKSPACE -> emojiQuery = emojiQuery.dropLast(1)
             KeyType.ENTER -> {
-                EmojiSearch.search(emojiQuery).firstOrNull()?.let { e ->
-                    commitPanelText(e, "emoji_search"); addRecentEmoji(e)
-                }
+                if (emojiQuery.isNotBlank()) foundEmoji().firstOrNull()?.let { commitEmoji(it, "emoji_search") }
                 return true
             }
             else -> return false

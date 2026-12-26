@@ -13,6 +13,7 @@ import android.graphics.Shader
 import android.graphics.Typeface
 import com.yboard.keyboard.settings.BgType
 import com.yboard.keyboard.settings.FontStyle
+import com.yboard.keyboard.settings.KeyStyle
 import com.yboard.keyboard.settings.KeyboardTheme
 import java.io.File
 import kotlin.math.abs
@@ -37,6 +38,14 @@ object ThemeRender {
     }
 
     fun isLight(color: Int) = luminance(color) > 0.45
+
+    /** Popups are always solid so they stay readable on see-through themes. */
+    fun popupColor(theme: KeyboardTheme): Int {
+        val base = if (theme.keyOpacity < 0.5f || theme.keyStyle == KeyStyle.FLAT) {
+            if (isLight(theme.textColor)) Color.rgb(52, 52, 58) else Color.WHITE
+        } else theme.keyColor
+        return withAlpha(base, 1f)
+    }
 
     fun typeface(context: Context, theme: KeyboardTheme): Typeface {
         if (theme.fontStyle == FontStyle.DEFAULT) {

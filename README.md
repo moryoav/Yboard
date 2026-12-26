@@ -48,8 +48,11 @@ A clean, customizable Android keyboard for English and Hebrew, styled after Gboa
 - AI usage and cost: **OpenAI → Usage & cost** shows input, output and cached token totals with USD cost estimates for today, the last 7 days and the last 30 days. A model breakdown is available. Cache-write charges and duration-billed speech are included separately.
 - AI stickers: type a message and tap **Sticker** beside the microphone, then preview, recreate or send it. Choose the image model and supported planning level under **OpenAI**. The draft is preserved. WhatsApp receives its native sticker type; other apps control how they handle the image. See [AI stickers](docs/stickers.md).
 - Slide-left-on-backspace deletes whole words.
-- Emoji search in English + Hebrew from Unicode CLDR keywords (`assets/emoji/keywords.tsv`),
-  kaomoji tab (`assets/emoji/kaomoji.txt`).
+- Emoji: every one the phone can draw, in one long list with your recent ones on top and kaomoji at the end
+  (`assets/emoji/kaomoji.txt`). Hold an emoji for its skin tones, woman and man; your choice counts for all of
+  them. Search in English + Hebrew uses Unicode CLDR keywords (`assets/emoji/keywords.tsv`).
+- An emoji for the word you just wrote shows in the strip, like 🍕 for “pizza” or “פיצה”. It comes from a list of
+  about 2,000 everyday words (`assets/emoji/words.tsv`) and can be switched off under **Typing**.
 - Look: wallpaper colors (Material You, Android 12+), key press effects (pop/glow/ripple),
   RGB lights, 6 synthesized click sounds (`res/raw/key_*.wav`).
 

@@ -6,6 +6,8 @@ import com.yboard.keyboard.settings.BgType
 import com.yboard.keyboard.settings.OneHanded
 import com.yboard.keyboard.settings.ThemePresets
 import com.yboard.keyboard.settings.YboardSettings
+import com.yboard.keyboard.text.EmojiLook
+import com.yboard.keyboard.text.EmojiPerson
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -27,6 +29,7 @@ class LogicTest {
             savedThemes = listOf(ThemePresets.neon.copy(id = "custom_1", name = "Mine")),
             suggestions = false, autoCorrect = false, learnWords = false,
             swipeTyping = false, swipeTrail = false, backspaceSwipe = false, soundStyle = "wood", hideSystemBar = false, nextWords = false, emojiSuggest = false,
+            emojiLook = EmojiLook(3, EmojiPerson.WOMAN),
         )
         assertEquals(s, YboardSettings.fromJson(s.toJson()))
     }

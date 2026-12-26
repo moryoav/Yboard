@@ -84,6 +84,10 @@ fun TypingScreen(settings: YboardSettings, onBack: () -> Unit, onTrail: () -> Un
                 "Next-word predictions", "After a space, suggest the word you'll probably type next",
                 settings.nextWords, enabled = settings.suggestions,
             ) { b -> Prefs.update { it.copy(nextWords = b) } }
+            SwitchRow(
+                "Emoji suggestions", "Offer an emoji for the word you just wrote, like 🍕 for “pizza”",
+                settings.emojiSuggest, enabled = settings.suggestions,
+            ) { b -> Prefs.update { it.copy(emojiSuggest = b) } }
             HintText("Tap inside an earlier word to see replacements.")
         }
         Section("Swipe") {

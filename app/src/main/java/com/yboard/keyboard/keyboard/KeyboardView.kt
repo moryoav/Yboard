@@ -636,7 +636,7 @@ class KeyboardView(context: Context) : View(context) {
             val rad = min(dp(max(t.cornerRadius, 6f) * 1.4f), width / 2f)
             fillPaint.color = ThemeRender.withAlpha(Color.BLACK, 0.18f)
             canvas.drawRoundRect(RectF(r.left, r.top + dp(2f), r.right, r.bottom), rad, rad, fillPaint)
-            fillPaint.color = popupColor()
+            fillPaint.color = ThemeRender.popupColor(t)
             canvas.drawRoundRect(RectF(r.left, r.top, r.right, r.bottom - dp(2f)), rad, rad, fillPaint)
             textPaint.textSize = fittingSize(label, height * 0.5f * t.fontScale, width - dp(8f))
             textPaint.color = t.textColor
@@ -667,7 +667,7 @@ class KeyboardView(context: Context) : View(context) {
             val rad = dp(max(t.cornerRadius, 6f) * 1.3f)
             fillPaint.color = ThemeRender.withAlpha(Color.BLACK, 0.2f)
             canvas.drawRoundRect(RectF(0f, dp(2f), width.toFloat(), height.toFloat()), rad, rad, fillPaint)
-            fillPaint.color = popupColor()
+            fillPaint.color = ThemeRender.popupColor(t)
             canvas.drawRoundRect(RectF(0f, 0f, width.toFloat(), height - dp(2f)), rad, rad, fillPaint)
             val size = items.minOf { fittingSize(it, cellH * 0.45f * t.fontScale, cellW - dp(8f)) }
             for (row in 0 until rows) for (col in 0 until cols) {
@@ -685,15 +685,6 @@ class KeyboardView(context: Context) : View(context) {
                 drawText(canvas, items[i], cell.centerX(), cell.centerY(), size, fg)
             }
         }
-    }
-
-    private fun popupColor(): Int {
-        val t = settings.theme
-        // Popups are always solid so they stay readable on see-through themes.
-        val base = if (t.keyOpacity < 0.5f || t.keyStyle == KeyStyle.FLAT) {
-            if (ThemeRender.isLight(t.textColor)) Color.rgb(52, 52, 58) else Color.WHITE
-        } else t.keyColor
-        return ThemeRender.withAlpha(base, 1f)
     }
 
     private val bubble = BubbleView()

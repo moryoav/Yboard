@@ -1,5 +1,7 @@
 package com.yboard.keyboard.settings
 
+import com.yboard.keyboard.text.EmojiList
+import com.yboard.keyboard.text.EmojiLook
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -177,6 +179,8 @@ data class YboardSettings(
     val nextWords: Boolean = true,
     /** Suggest an emoji for words like "pizza". */
     val emojiSuggest: Boolean = true,
+    /** Skin tone and person of emoji, chosen by holding one. */
+    val emojiLook: EmojiLook = EmojiLook(),
     /** Text shortcuts ("omw" -> "On my way!"). */
     val shortcutsOn: Boolean = true,
     val shortcuts: List<Pair<String, String>> = com.yboard.keyboard.text.Shortcuts.defaults,
@@ -250,6 +254,7 @@ data class YboardSettings(
         put("voiceLanguages", voiceLanguages)
         put("hideSystemBar", hideSystemBar)
         put("nextWords", nextWords); put("emojiSuggest", emojiSuggest)
+        put("emojiTone", emojiLook.tone); put("emojiPerson", emojiLook.person.name)
         put("shortcutsOn", shortcutsOn)
         put("shortcuts", JSONArray().apply { shortcuts.forEach { (s, e) -> put(JSONArray().put(s).put(e)) } })
         put("myWords", JSONArray(myWords))
@@ -316,6 +321,9 @@ data class YboardSettings(
                     hideSystemBar = o.optBoolean("hideSystemBar", d.hideSystemBar),
                     nextWords = o.optBoolean("nextWords", d.nextWords),
                     emojiSuggest = o.optBoolean("emojiSuggest", d.emojiSuggest),
+                    emojiLook = EmojiLook(
+                        o.optInt("emojiTone").coerceIn(0, EmojiList.DARKEST), enumOr(o.optString("emojiPerson"), d.emojiLook.person),
+                    ),
                     shortcutsOn = o.optBoolean("shortcutsOn", d.shortcutsOn),
                     shortcuts = o.optJSONArray("shortcuts")?.let { arr ->
                         (0 until arr.length()).mapNotNull { i ->

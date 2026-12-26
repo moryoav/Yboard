@@ -8,12 +8,18 @@ import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
 import android.text.InputType
+import android.view.InputDevice
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
+import android.view.ViewGroup
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.inputmethod.EditorInfo
+import android.widget.ListView
+import android.widget.TextView
 import com.yboard.keyboard.ime.TypingDiagnostics
 import com.yboard.keyboard.ime.YboardIME
+import com.yboard.keyboard.keyboard.EmojiPanel
 import com.yboard.keyboard.keyboard.KeyDef
 import com.yboard.keyboard.keyboard.KeyType
 import com.yboard.keyboard.keyboard.KeyboardRootView
@@ -23,6 +29,8 @@ import com.yboard.keyboard.local.QwenModel
 import com.yboard.keyboard.settings.Prefs
 import com.yboard.keyboard.settings.ToolbarShortcut
 import com.yboard.keyboard.settings.ToolbarShortcuts
+import com.yboard.keyboard.text.EmojiLook
+import com.yboard.keyboard.text.EmojiSearch
 import com.yboard.keyboard.text.FingerMap
 import com.yboard.keyboard.text.Pt
 import com.yboard.keyboard.text.SentenceContext
@@ -355,6 +363,139 @@ internal class PredictionImeChecks(private val instrumentation: Instrumentation)
                 FingerMap.clearAll(context)
                 Prefs.update { saved }
             }
+        }
+    }
+
+    /** The emoji for a word in the strip, the emoji screen, holding an emoji for its versions, and the search. */
+    fun checkEmoji(): String {
+        val context = instrumentation.targetContext
+        Prefs.init(context)
+        val saved = Prefs.current
+        val savedRecent = Prefs.recentEmoji()
+        fun type(text: String) = text.forEach { ime.onKey(KeyDef(if (it == ' ') KeyType.SPACE else KeyType.CHAR, it.toString())) }
+        fun tapEmoji() = tapToolbar(suggestionCenters(root().toolbar).getValue(slots().lastIndex))
+        fun offers(emoji: String) = slots().lastOrNull() == emoji
+        fun panel() = root().panelView as? EmojiPanel
+        fun views(view: View): Sequence<View> = sequence {
+            yield(view)
+            if (view is ViewGroup) for (i in 0 until view.childCount) yieldAll(views(view.getChildAt(i)))
+        }
+        fun center(view: View) = IntArray(2).also(view::getLocationOnScreen).let { Pt(it[0] + view.width / 2f, it[1] + view.height / 2f) }
+        fun shown(text: String, inside: View) =
+            views(inside).filterIsInstance<TextView>().firstOrNull { it.isShown && it.text.toString() == text }
+        fun inList(text: String) = shown(text, views(root()).filterIsInstance<ListView>().single())
+        fun described(text: String) = views(root()).single { it.isShown && it.contentDescription == text }
+        fun choices(owner: View): View? {
+            val touch = owner.javaClass.getDeclaredField("touch").apply { isAccessible = true }.get(owner)!!
+            return touch.javaClass.getDeclaredField("choices").apply { isAccessible = true }.get(touch) as View?
+        }
+        /** A real finger on the screen: down on the first point, held there, and up on the last one. */
+        fun touch(vararg points: Pt, holdMs: Long = 0) {
+            val started = SystemClock.uptimeMillis()
+            fun send(action: Int, point: Pt) {
+                val event = MotionEvent.obtain(started, SystemClock.uptimeMillis(), action, point.x, point.y, 0)
+                event.source = InputDevice.SOURCE_TOUCHSCREEN
+                try { check(instrumentation.uiAutomation.injectInputEvent(event, true)) } finally { event.recycle() }
+            }
+            send(MotionEvent.ACTION_DOWN, points.first())
+            SystemClock.sleep(holdMs)
+            points.drop(1).forEach { send(MotionEvent.ACTION_MOVE, it) }
+            send(MotionEvent.ACTION_UP, points.last())
+        }
+        fun find(what: () -> View?): Pt {
+            var point: Pt? = null
+            await("a view to touch") { what()?.takeIf { it.width > 0 }?.let { point = center(it) }; point != null }
+            return point!!
+        }
+        val hold = ViewConfiguration.getLongPressTimeout() + 250L
+        try {
+            onMain {
+                Prefs.saveRecentEmoji(emptyList())
+                Prefs.update { it.copy(language = "en", english = true, hebrew = true, suggestions = true, nextWords = true, emojiSuggest = true,
+                    emojiLook = EmojiLook(), learnWords = false, autoCaps = false, toolbar = true, toolbarShortcuts = ToolbarShortcuts()) }
+            }
+            launch("")
+            val loading = await("the list of emoji") { EmojiSearch.isLoaded }
+            onMain { type("pizza") }
+            await("🍕 in place of the third word") { slots().size == 3 && offers("🍕") }
+            onMain { tapEmoji() }
+            await("the word stays") { text() == "pizza 🍕 " && !offers("🍕") }
+            onMain { type("coffee ") }
+            await("☕ after a space") { offers("☕") }
+            onMain { tapEmoji() }
+            await("no second space") { text() == "pizza 🍕 coffee ☕ " }
+            onMain { touchGlide("pizza") }
+            await("🍕 next to a swiped word") { text().endsWith("☕ pizza") && slots().size == 4 && offers("🍕") }
+            onMain { tapEmoji() }
+            await("the swiped word stays") { text().endsWith("☕ pizza 🍕 ") }
+            onMain { type("!") }
+            await("a mark right after the emoji") { text().endsWith("pizza 🍕!") }
+            onMain {
+                check(Prefs.recentEmoji() == listOf("🍕", "☕")) { "Recent: ${Prefs.recentEmoji()}" }
+                Prefs.update { it.copy(emojiSuggest = false) }
+                type(" pizza")
+            }
+            await("no emoji after switching them off") { text().endsWith("🍕! pizza") && slots().size == 3 && slots()[1].isNotEmpty() && !offers("🍕") }
+            onMain { Prefs.update { it.copy(emojiSuggest = true, language = "he", emojiLook = EmojiLook(3)) } }
+            launch("מזל טוב")
+            await("🎉 for two Hebrew words") { offers("🎉") }
+            launch("תודה")
+            await("a hand in the chosen skin tone") { offers("🙏🏽") }
+            onMain { Prefs.update { it.copy(language = "en", emojiLook = EmojiLook()) } }
+            for (private in listOf(InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS, InputType.TYPE_TEXT_VARIATION_URI)) {
+                launch("pizza", InputType.TYPE_CLASS_TEXT or private)
+                onMain { check("🍕" !in slots()) { "An emoji in an address" } }
+            }
+
+            launch("")
+            var height = 0
+            onMain {
+                height = root().height
+                ime.onLongPress(KeyDef(KeyType.COMMA, ","))
+            }
+            val opening = await("the emoji screen in place of the toolbar") {
+                panel()?.isLaidOut == true && !root().toolbar.isShown && inList("😀") != null
+            }
+            onMain { check(root().height == height) { "The keyboard's height changed from $height to ${root().height}" } }
+            touch(find { inList("🍕") })
+            await("a recent emoji") { text() == "🍕" }
+            touch(find { described("People") })
+            val wave = find { inList("👋") }
+            touch(wave, holdMs = hold)
+            await("the versions stay open") { choices(panel()!!)?.isLaidOut == true && text() == "🍕" }
+            touch(find { described("Space") })
+            await("a tap next to the versions only closes them") { choices(panel()!!) == null && text() == "🍕" }
+            touch(wave, holdMs = hold)
+            touch(find { shown("👋🏿", choices(panel()!!)!!) })
+            await("a tap on a version") { text() == "🍕👋🏿" && choices(panel()!!) == null }
+            await("the other hands follow") { inList("👌🏿") != null && Prefs.current.emojiLook == EmojiLook(5) }
+            // Down on the hand, over to another version without letting go.
+            val apart = root().resources.displayMetrics.density * 44
+            touch(wave, holdMs = hold)
+            val lighter = find { shown("👋🏽", choices(panel()!!)!!) }
+            touch(find { described("Space") })
+            await("closed") { choices(panel()!!) == null }
+            touch(wave, Pt(lighter.x + apart, lighter.y), lighter, holdMs = hold)
+            await("sliding to a version") { text() == "🍕👋🏿👋🏽" && choices(panel()!!) == null && inList("👌🏽") != null }
+            touch(find { described("Recently used") })
+            await("the last ones first") { inList("👋🏽") != null && inList("👋🏿") != null && inList("🍕") != null }
+            touch(find { described("Delete") })
+            await("one whole emoji deleted") { text() == "🍕👋🏿" }
+
+            touch(find { described("Search emoji") })
+            await("recent emoji before typing") { root().searchBar?.let { bar -> shown("👋🏽", bar) != null && shown("🍕", bar) != null } == true }
+            onMain { ime.onKey(KeyDef(KeyType.ENTER)); type("love") }
+            await("❤️ first for love") { root().searchBar?.let { shown("❤️", it) } != null && text() == "🍕👋🏿" }
+            onMain { ime.onKey(KeyDef(KeyType.ENTER)) }
+            await("Enter takes the first one") { text() == "🍕👋🏿❤️" }
+            onMain { repeat(4) { ime.onKey(KeyDef(KeyType.BACKSPACE)) }; type("clap") }
+            touch(find { root().searchBar?.let { shown("👏🏽", it) } }, holdMs = hold)
+            touch(find { choices(root().searchBar!!)?.let { shown("👏", it) } })
+            await("a version from the search") { text() == "🍕👋🏿❤️👏" && Prefs.current.emojiLook == EmojiLook() }
+            onMain { check(Prefs.recentEmoji().take(3) == listOf("👏", "❤️", "👋🏽")) { "Recent: ${Prefs.recentEmoji()}" } }
+            return "List of emoji after another $loading ms, screen after $opening ms. Emoji for typed, finished and swiped words, two words, Hebrew, the switch, address boxes, the emoji screen, versions by tap and slide, recent ones and the search passed"
+        } finally {
+            onMain { Prefs.saveRecentEmoji(savedRecent); Prefs.update { saved } }
         }
     }
 
