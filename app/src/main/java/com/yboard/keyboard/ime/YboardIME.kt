@@ -78,10 +78,8 @@ import com.yboard.keyboard.voice.ApiKeyStore
 import com.yboard.keyboard.voice.OpenAi
 import com.yboard.keyboard.voice.VoiceTyping
 import com.yboard.keyboard.stickers.StickerShare
-import com.yboard.keyboard.stickers.StickerImages
-import com.yboard.keyboard.stickers.StickerImage
-import com.yboard.keyboard.stickers.StickerRequestGate
-import com.yboard.keyboard.keyboard.StickerPanel
+import com.yboard.keyboard.keyboard.TypeBar
+import java.io.File
 import java.util.concurrent.Executors
 import kotlin.concurrent.thread
 import kotlin.math.abs
@@ -115,12 +113,6 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
     // Word engine.
     private val worker = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
-    private val imageWorker = Executors.newSingleThreadExecutor()
-    private var stickerGate: StickerRequestGate? = null
-    private var stickerCall: okhttp3.Call? = null
-    private var stickerPanel: StickerPanel? = null
-    private var stickerImage: StickerImage? = null
-    private var stickerSource = ""
     private val dictionaries = HashMap<String, Dictionary?>()
     private val spellingSuggesters = HashMap<Pair<String, Boolean>, Suggester>()
     private val loading = HashSet<String>()
@@ -173,9 +165,9 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
     private var bsOrigin = -1
     private var bsText: CharSequence? = null
 
-    // Emoji search.
-    private var emojiSearchBar: EmojiSearchBar? = null
-    private var emojiQuery = ""
+    /** The box of the keyboard's own that is open now, such as the one for searching emoji. */
+    private var typeBar: TypeBar? = null
+    private lateinit var stickers: StickerScreens
 
     // Voice recording and review for the current editor.
     private var voice: VoiceTyping? = null
@@ -197,7 +189,7 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
         override fun onPendingRecordingChanged() {
             root?.toolbar?.setVoiceRetry(pendingVoiceRecording.isPending)
         }
-        override fun showMessage(text: String) = Toast.makeText(this@YboardIME, text, Toast.LENGTH_LONG).show()
+        override fun showMessage(text: String) = tell(text)
         override fun onDictated(text: String) {
             learnAccepted(text, null)
         }
@@ -216,6 +208,7 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
         super.onCreate()
         Prefs.init(this)
         settings = Prefs.current
+        stickers = StickerScreens(this, stickerHost)
         UserWords.setMyWords(settings.myWords)
         Prefs.addListener(settingsListener)
         clips.addAll(Prefs.clips())
@@ -234,8 +227,7 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
 
     override fun onDestroy() {
         dismissClipboardOffer()
-        closeSticker()
-        imageWorker.shutdownNow()
+        stickers.destroy()
         endVoice()
         stopTrace()
         cancelAiPredictions()
@@ -338,7 +330,6 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
         val continuingEditor = restarting && predictionFieldActive && sameApp && info.fieldId == editorInfo?.fieldId
         if (!continuingEditor) wordLearning.clear()
         if (!continuingEditor || !canOfferClipboard(info)) dismissClipboardOffer()
-        closeSticker()
         cancelAiPredictions()
         LocalQwen.clearContext()
         qwenResult = null
@@ -358,8 +349,8 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
         selStart = info.initialSelStart
         selEnd = info.initialSelEnd
         suggestionSpace = null
-        closeEmojiSearch(reopenPanel = false)
-        root?.closePanel()
+        // Some apps start the box again after each sticker.
+        if (!continuingEditor || !stickers.isOpen) closeScreens()
         baseMode = when (info.inputType and InputType.TYPE_MASK_CLASS) {
             InputType.TYPE_CLASS_NUMBER, InputType.TYPE_CLASS_DATETIME -> Mode.NUMBER
             InputType.TYPE_CLASS_PHONE -> Mode.PHONE
@@ -390,6 +381,7 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
         updateAutoShift()
         updateSuggestions()
         if (!continuingEditor) offerClipboardText(info)
+        stickers.onKeyboardOpened()
     }
 
     override fun onFinishInputView(finishingInput: Boolean) {
@@ -398,7 +390,6 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
         predictionFieldActive = false
         clearReplacementSession()
         LocalQwen.clearContext()
-        closeSticker()
         endVoice()
         cancelAiPredictions()
         qwenResult = null
@@ -418,7 +409,6 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
         predictionFieldActive = false
         clearReplacementSession()
         LocalQwen.clearContext()
-        closeSticker()
         endVoice()
         stopTrace()
         super.onFinishInput()
@@ -524,7 +514,6 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
         applySystemBarChoice()
         applyBlur()
         updateSuggestions()
-        refreshEmojiSearch()
         if (s.sound && s.soundStyle != "system") KeySounds.warmUp(this)
     }
 
@@ -606,7 +595,7 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
 
     private fun updateGesture() {
         root?.keyboard?.gestureTyping = settings.swipeTyping && editorInfo?.let { EditorPolicy.glide(it.inputType) } == true &&
-            decoder != null && emojiSearchBar == null
+            decoder != null && typeBar == null
     }
 
     private fun isWordChar(c: Char) = PredictionContext.isWordChar(c)
@@ -733,7 +722,7 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
     }
 
     private fun typingContextActive() = predictionFieldActive && voice?.isActive != true &&
-        emojiSearchBar == null && mode != Mode.NUMBER && mode != Mode.PHONE
+        typeBar == null && mode != Mode.NUMBER && mode != Mode.PHONE
 
     private fun localAllowed() = suggestionsAllowed && learningAllowed && selStart == selEnd && typingContextActive()
 
@@ -942,7 +931,7 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
         if (swipePending) return
         val started = SystemClock.elapsedRealtime()
         try {
-            if (suggestionsAllowed && settings.suggestions && voice?.isActive != true && emojiSearchBar == null && selStart == selEnd)
+            if (suggestionsAllowed && settings.suggestions && voice?.isActive != true && typeBar == null && selStart == selEnd)
                 suggestionText = currentInputConnection?.getTextBeforeCursor(SentenceContext.READ_LIMIT, 0)?.toString()
             updateSuggestionsNow()
         } finally {
@@ -953,7 +942,7 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
 
     private fun updateSuggestionsNow() {
         if (voice?.isActive == true || sprinkleNote()) { cancelAiPredictions(); return }
-        if (emailField && emojiSearchBar == null && selStart == selEnd) { cancelAiPredictions(); showEmailChips(); return }
+        if (emailField && typeBar == null && selStart == selEnd) { cancelAiPredictions(); showEmailChips(); return }
         if (!localAllowed()) { cancelAiPredictions(); clearStrip(); return }
         val insideWord = cursorInsideWord()
         if ((insideWord || revisitWordEnd == selEnd && selEnd >= 0) && showWordReplacement()) return
@@ -989,7 +978,7 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
 
     private fun applyAutoCorrect(separator: String): Boolean {
         if (!suggestionsAllowed) return false
-        if (selStart != selEnd || emojiSearchBar != null) return false
+        if (selStart != selEnd || typeBar != null) return false
         val connection = currentInputConnection ?: return false
         val w = wordBeforeCursor()
         if (w.isEmpty() || cursorInsideWord()) return false
@@ -1102,13 +1091,13 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
             put("key", key.type.name)
             put("output", key.output)
             put("shift", shift.name)
-            put("emojiSearch", emojiSearchBar != null)
+            put("ownBox", typeBar != null)
         }
         dismissWordReplacement()
         stripBefore = null
         if (swipePending) cancelAiPredictions()
         endVoice()
-        if (emojiSearchBar != null && handleSearchKey(key)) return
+        if (typeBar?.let { typeInto(it, key) } == true) return
         if (key.type != KeyType.BACKSPACE) lastAutoCorrect = null
         when (key.type) {
             KeyType.CHAR, KeyType.COMMA, KeyType.PERIOD -> commitChar(key.output)
@@ -1126,12 +1115,12 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
     override fun onText(text: String) {
         typingTrace()?.event("long_press_text") {
             put("text", text)
-            put("emojiSearch", emojiSearchBar != null)
+            put("ownBox", typeBar != null)
         }
         dismissWordReplacement()
         endVoice()
         cancelAiPredictions()
-        if (emojiSearchBar != null) { emojiQuery += text.lowercase(); refreshEmojiSearch(); return }
+        typeBar?.let { it.type(text); return }
         commitTextKey(text)
     }
 
@@ -1280,14 +1269,13 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
         rebuildEngine()
         refreshLayout()
         if (next != "en") setShift(ShiftState.OFF) else updateAutoShift()
-        if (emojiSearchBar != null) refreshEmojiSearch()
     }
 
     // Nothing in Yboard ever switches to another keyboard app: the 🌐 key only flips
     // between English and Hebrew, and holding space / 🌐 does nothing special.
     override fun onLongPress(key: KeyDef): Boolean = when (key.type) {
         KeyType.SHIFT -> { if (mode == Mode.LETTERS) setShift(ShiftState.LOCKED); true }
-        KeyType.COMMA -> { if (emojiSearchBar == null) openEmoji(); true }
+        KeyType.COMMA -> { if (typeBar == null) openEmoji(); true }
         else -> false
     }
 
@@ -1897,12 +1885,12 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
         val norm = Dictionary.normalize(word)
         val inDict = dictionaries[layoutLanguage()]?.contains(norm) == true
         if (userWords().isMine(norm)) {
-            Toast.makeText(this, "“$word” is in My words. Remove it in Yboard → Words → My words", Toast.LENGTH_SHORT).show()
+            tell("“$word” is in My words. Remove it in Yboard → Words → My words")
             return
         }
         if (!inDict && userWords().count(norm) > 0) {
             userWords().forget(norm)
-            Toast.makeText(this, "“$word” removed from learned words", Toast.LENGTH_SHORT).show()
+            tell("“$word” removed from learned words")
             updateSuggestions()
         }
     }
@@ -1911,14 +1899,12 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
         val r = root ?: return
         dismissClipboardOffer()
         if (swipePending) cancelAiPredictions()
-        if (action != ToolbarShortcut.STICKER) closeSticker()
         if (action == ToolbarShortcut.MIC) {
             toggleVoice()
             return
         }
         endVoice()
         if (r.toolbar.active == action) {
-            if (action == ToolbarShortcut.STICKER) closeSticker()
             r.closePanel()
             return
         }
@@ -1933,109 +1919,49 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
             ToolbarShortcut.EDIT -> openEditing()
             ToolbarShortcut.SPRINKLE -> { r.closePanel(); sprinkleEmojis() }
             ToolbarShortcut.EMOJI -> openEmoji()
-            ToolbarShortcut.STICKER -> openSticker()
+            ToolbarShortcut.STICKER -> stickers.openStickers("")
             ToolbarShortcut.MIC -> Unit
         }
     }
 
-    private fun openApp(screen: String? = null) {
+    /** Opens the app, on [screen] and with a [message] that says why. */
+    private fun openApp(screen: String? = null, message: String? = null) {
         val intent = Intent(this, MainActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
         if (screen != null) intent.putExtra(MainActivity.EXTRA_OPEN, screen)
+        if (message != null) intent.putExtra(MainActivity.EXTRA_MESSAGE, message)
         startActivity(intent)
         requestHideSelf(0)
     }
 
-    private fun openSticker() {
-        if (isPasswordField(editorInfo)) { toast("Stickers are off in password fields"); return }
-        val editor = editorInfo ?: return
-        if (StickerShare.mimeTypeFor(androidx.core.view.inputmethod.EditorInfoCompat.getContentMimeTypes(editor).toList()) == null) {
-            toast("This app doesn't accept WebP stickers from keyboards."); return
-        }
-        if (ApiKeyStore.get(this) == null) { toast("Add your OpenAI key first: Yboard → OpenAI"); return }
-        val ic = currentInputConnection ?: return
-        val source = boxTarget(ic)?.second ?: run {
-            val selected = ic.getSelectedText(0)?.toString()
-            if (!selected.isNullOrBlank()) selected else {
-                val before = ic.getTextBeforeCursor(1501, 0) ?: return@run ""
-                val after = ic.getTextAfterCursor(1501, 0) ?: ""
-                before.toString() + after
-            }
-        }
-        if (source.isBlank()) { toast("Type a message first, then tap Sticker."); return }
-        if (source.length > 1500) { toast("Select up to 1,500 characters to turn into a sticker."); return }
-        closeSticker()
-        closeEmojiSearch(reopenPanel = false)
-        stickerSource = source
-        stickerGate = StickerRequestGate()
-        val panel = StickerPanel(this, source, settings.aiModels[AiFeature.STICKER].model,
-            onClose = { closeSticker(); root?.closePanel(); updateSuggestions() },
-            onRecreate = { createSticker() }, onSend = { sendSticker() })
-        stickerPanel = panel
-        root?.showPanel(panel, ToolbarShortcut.STICKER)
-        createSticker()
-    }
+    // ------------------------------------------------------------ stickers
 
-    private fun createSticker() {
-        val gate = stickerGate ?: return
-        val panel = stickerPanel ?: return
-        val key = ApiKeyStore.get(this) ?: return
-        val choice = settings.aiModels[AiFeature.STICKER]
-        val token = gate.next()
-        stickerCall?.cancel()
-        val call = StickerImages.call(key, stickerSource, choice)
-        stickerCall = call
-        panel.loading(choice.model)
-        imageWorker.execute {
-            val result = runCatching { StickerImages.execute(this, call, choice) }
-            main.post {
-                if (stickerGate !== gate || !gate.accepts(token)) {
-                    result.getOrNull()?.let { it.bitmap.recycle(); it.file.delete() }
-                    return@post
-                }
-                stickerCall = null
-                result.onSuccess { image ->
-                    val previous = stickerImage
-                    stickerImage = image
-                    panel.show(image)
-                    previous?.let { it.bitmap.recycle(); it.file.delete() }
-                }.onFailure { error ->
-                    panel.error(StickerImages.friendly(error))
-                    com.yboard.keyboard.voice.AiStatus.report(AiFeature.STICKER, "Last sticker request failed")
-                }
-            }
+    private val stickerHost = object : StickerScreens.Host {
+        override val root get() = this@YboardIME.root
+        override val settings get() = this@YboardIME.settings
+        override val takesStickers get() = editorInfo?.let { StickerShare.mimeTypeFor(it) } != null
+        override fun messageText(): String {
+            if (isPasswordField(editorInfo)) return ""
+            val ic = currentInputConnection ?: return ""
+            boxTarget(ic)?.let { return it.second }
+            val selected = ic.getSelectedText(0)
+            if (!selected.isNullOrBlank()) return selected.toString()
+            return "${ic.getTextBeforeCursor(1501, 0) ?: ""}${ic.getTextAfterCursor(1501, 0) ?: ""}"
         }
-    }
-
-    private fun sendSticker() {
-        if (stickerGate == null || stickerCall != null) return
-        val image = stickerImage ?: return
-        when (StickerShare.send(this, currentInputConnection, editorInfo, image.file)) {
-            StickerShare.Result.ACCEPTED -> {
-                // The receiving app may read this URI after this keyboard panel is closed.
-                stickerImage = null
-                stickerPanel?.clearPreview()
-                image.bitmap.recycle()
-                closeSticker()
-                root?.closePanel()
-                updateSuggestions()
-            }
-            StickerShare.Result.UNSUPPORTED -> stickerPanel?.error("This app doesn't accept WebP stickers here.")
-            StickerShare.Result.REJECTED -> stickerPanel?.error("The app rejected this sticker. You can recreate it or try sending again.")
-            StickerShare.Result.FAILED -> stickerPanel?.error("Couldn't share this sticker. Try sending it again.")
+        override fun send(file: File) = StickerShare.send(this@YboardIME, currentInputConnection, editorInfo, file)
+        override fun showPanel(panel: View) {
+            closeBar()
+            root?.showPanel(panel, ToolbarShortcut.STICKER.takeIf { it !in settings.toolbarShortcuts.hidden })
+            clearStrip()
         }
-    }
-
-    private fun closeSticker() {
-        stickerGate?.close()
-        stickerGate = null
-        stickerCall?.cancel()
-        stickerCall = null
-        stickerPanel?.clearPreview()
-        stickerPanel = null
-        stickerImage?.let { it.bitmap.recycle(); it.file.delete() }
-        stickerImage = null
-        stickerSource = ""
+        override fun openBar(bar: TypeBar) = this@YboardIME.openBar(bar)
+        override fun closeScreens() {
+            this@YboardIME.closeScreens()
+            updateSuggestions()
+        }
+        override fun openEmoji() = this@YboardIME.openEmoji()
+        override fun backspace() = handleBackspace()
+        override fun tell(message: String) = this@YboardIME.tell(message)
     }
 
     // ------------------------------------------------------ ✨ emoji sprinkle
@@ -2071,7 +1997,11 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
         observed.endBatchEdit()
     }
 
-    private fun toast(text: String) = Toast.makeText(this, text, Toast.LENGTH_SHORT).show()
+    /** A short message, in the keyboard as long as that is open. */
+    private fun tell(text: String) {
+        val r = root
+        if (r != null && isInputViewShown) r.showMessage(text) else Toast.makeText(this, text, Toast.LENGTH_LONG).show()
+    }
 
     /** One message in the middle of the strip (a tap on it goes to [onSuggestion]). */
     private fun showNote(text: String) {
@@ -2087,14 +2017,14 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
     /** ✨: the AI adds fitting emojis to your message (or the words you selected). */
     private fun sprinkleEmojis() {
         val key = ApiKeyStore.get(this)
-        if (key == null) { toast("Add your OpenAI key first: Yboard → OpenAI"); return }
+        if (key == null) { tell("Add your OpenAI key first: Yboard → OpenAI"); return }
         if (isPasswordField(editorInfo)) return
         val ic = currentInputConnection ?: return
         val target = boxTarget(ic)
-        if (target == null) { toast("This app doesn't let the keyboard read its text"); return }
+        if (target == null) { tell("This app doesn't let the keyboard read its text"); return }
         val (start, text) = target
-        if (text.isBlank()) { toast("Write your message first, then tap ✨"); return }
-        if (text.length > 1500) { toast("That's long. Select the part to add emojis to."); return }
+        if (text.isBlank()) { tell("Write your message first, then tap ✨"); return }
+        if (text.length > 1500) { tell("That's long. Select the part to add emojis to."); return }
         val round = ++sprinkleRound
         val sp = Sprinkle(start, text)
         sprinkle = sp
@@ -2107,9 +2037,9 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
                 val c = currentInputConnection
                 val merged = out?.let { EmojiText.sprinkleResult(text, it) }
                 when {
-                    out == null -> toast(OpenAi.friendly(r.exceptionOrNull() ?: Exception()))
-                    c == null || !stillThere(c, start, text) -> toast("The text changed meanwhile. Tap ✨ again.")
-                    merged == text -> toast("No emojis to add")
+                    out == null -> tell(OpenAi.friendly(r.exceptionOrNull() ?: Exception()))
+                    c == null || !stillThere(c, start, text) -> tell("The text changed meanwhile. Tap ✨ again.")
+                    merged == text -> tell("No emojis to add")
                     merged != null -> {
                         replaceText(c, start, text.length, merged)
                         sp.newText = merged
@@ -2204,27 +2134,24 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
             if (it.isActive) { it.stop(); return }
         }
         if (isPasswordField(editorInfo)) {
-            Toast.makeText(this, "Voice typing is off in password fields", Toast.LENGTH_SHORT).show()
+            tell("Voice typing is off in password fields")
             return
         }
         if (pendingVoiceRecording.isSaving) {
-            toast("Still saving the recording.")
+            tell("Still saving the recording.")
             return
         }
         val key = ApiKeyStore.get(this)
         if (key == null) {
-            Toast.makeText(this, "Add your OpenAI key in Yboard → OpenAI", Toast.LENGTH_LONG).show()
-            openApp(MainActivity.OPEN_OPENAI)
+            openApp(MainActivity.OPEN_OPENAI, "Add your OpenAI key here to use voice typing")
             return
         }
         if (!pendingVoiceRecording.isPending &&
             checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-            Toast.makeText(this, "Allow the microphone in Yboard → Voice typing", Toast.LENGTH_LONG).show()
-            openApp(MainActivity.OPEN_VOICE)
+            openApp(MainActivity.OPEN_VOICE, "Allow the microphone here to use voice typing")
             return
         }
-        closeEmojiSearch(reopenPanel = false)
-        root?.closePanel()
+        closeScreens()
         clearStrip()
         clearAutofill()
         val session = VoiceTyping(
@@ -2258,6 +2185,7 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
             onSpace = { handleSpace() },
             onClose = { r.closePanel() },
             onSearch = { openEmojiSearch() },
+            onStickers = { stickers.openStickers("") },
         )
         r.showPanel(panel, ToolbarShortcut.EMOJI.takeIf { it !in r.settings.toolbarShortcuts.hidden })
         clearStrip()
@@ -2272,55 +2200,54 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
     // ------------------------------------------------------- emoji search
 
     private fun openEmojiSearch() {
-        val r = root ?: return
-        r.closePanel()
-        emojiQuery = ""
         val bar = EmojiSearchBar(
             this,
             onPick = { e -> commitEmoji(e, "emoji_search") },
-            onBack = { closeEmojiSearch(reopenPanel = true) },
+            onBack = { closeBar(); openEmoji() },
         )
-        emojiSearchBar = bar
+        openBar(bar)
+        onceEmojiLoaded { bar.refresh() }
+    }
+
+    // ---------------------------------------------- a box of the keyboard's own
+
+    /** Shows [bar] above the letters. They go into it until it is closed. */
+    private fun openBar(bar: TypeBar) {
+        val r = root ?: return
+        r.closePanel()
+        typeBar = bar
         r.showSearchBar(bar)
         mode = Mode.LETTERS
         setShift(ShiftState.OFF)
         refreshLayout()
         updateGesture()
         clearStrip()
-        onceEmojiLoaded { refreshEmojiSearch() }
-        refreshEmojiSearch()
     }
 
-    private fun closeEmojiSearch(reopenPanel: Boolean) {
-        if (emojiSearchBar == null) return
+    private fun closeBar() {
+        if (typeBar == null) return
         root?.hideSearchBar()
-        emojiSearchBar = null
-        emojiQuery = ""
+        typeBar = null
         updateGesture()
-        if (reopenPanel) openEmoji() else updateSuggestions()
+        updateSuggestions()
     }
 
-    /** The recent emoji as long as nothing is typed. */
-    private fun foundEmoji(): List<String> = if (emojiQuery.isBlank()) Prefs.recentEmoji()
-        else EmojiSearch.search(emojiQuery).map { EmojiSearch.withLook(it, settings.emojiLook) }.distinct()
-
-    private fun refreshEmojiSearch() {
-        emojiSearchBar?.update(emojiQuery, foundEmoji())
+    private fun closeScreens() {
+        closeBar()
+        root?.closePanel()
     }
 
-    /** While searching emoji, letters go into the search box instead of the app. */
-    private fun handleSearchKey(key: KeyDef): Boolean {
+    private fun typeInto(bar: TypeBar, key: KeyDef): Boolean {
         when (key.type) {
-            KeyType.CHAR, KeyType.COMMA, KeyType.PERIOD -> emojiQuery += key.output.lowercase()
-            KeyType.SPACE -> if (emojiQuery.isNotEmpty() && !emojiQuery.endsWith(" ")) emojiQuery += " "
-            KeyType.BACKSPACE -> emojiQuery = emojiQuery.dropLast(1)
-            KeyType.ENTER -> {
-                if (emojiQuery.isNotBlank()) foundEmoji().firstOrNull()?.let { commitEmoji(it, "emoji_search") }
-                return true
+            KeyType.CHAR, KeyType.COMMA, KeyType.PERIOD -> {
+                bar.type(key.output)
+                if (shift == ShiftState.ON) setShift(ShiftState.OFF)
             }
+            KeyType.SPACE -> bar.type(" ")
+            KeyType.BACKSPACE -> bar.delete()
+            KeyType.ENTER -> bar.enter()
             else -> return false
         }
-        refreshEmojiSearch()
         return true
     }
 

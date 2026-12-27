@@ -19,6 +19,8 @@
         <intent>
             <action android:name="android.view.InputMethod" />
         </intent>
+        <!-- For its tab on the sticker screen. -->
+        <package android:name="com.whatsapp" />
     </queries>
 
     <application
@@ -61,6 +63,14 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- In a task of its own, so that you come back to your chat and not to Yboard. -->
+        <activity
+            android:name=".ui.StickerFolderActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:theme="@style/Theme.Yboard.Invisible" />
 
         <service
             android:name=".update.UpdateCheckJob"

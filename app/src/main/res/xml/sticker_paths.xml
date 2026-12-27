@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <paths xmlns:android="http://schemas.android.com/apk/res/android">
+    <files-path name="kept" path="stickers/" />
+    <!-- Where stickers were up to 1.39.0. A chat may still hold the address of one it was sent. -->
     <cache-path name="stickers" path="stickers/" />
 </paths>

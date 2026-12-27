@@ -8,7 +8,7 @@ A clean, customizable Android keyboard for English and Hebrew, styled after Gboa
 
 ## What's in it
 - Guided setup on a new phone: turn on Yboard, make it your keyboard and download Gemma, then optionally allow the microphone, notifications and updates. **Setup guide** on the home screen opens it again.
-- **Backup & restore** saves your settings, themes, background photos, My words, learned words and OpenAI key in one `.yboard` file, encrypted with a password you choose. Restore it on the same phone or a new one. Without the password nobody can open the file. Clipboard history, AI usage and the Gemma download are not part of it. Android's own backup leaves out the OpenAI key, the clipboard history and learned words.
+- **Backup & restore** saves your settings, themes, background photos, My words, learned words, OpenAI key and the stickers you made in one `.yboard` file, encrypted with a password you choose. Restore it on the same phone or a new one. Without the password nobody can open the file. Clipboard history, sticker packs, AI usage and the Gemma download are not part of it. Android's own backup leaves out the OpenAI key, the clipboard history, learned words and stickers.
 - English (QWERTY) and Hebrew layouts, symbols, number pad; 🌐 switches language
 - Looks like Gboard: the default dark theme uses Gboard's measured colors (#1E1E1E / #393939 / #444444),
   key sizes, letter size and icon sizes; Hebrew uses Gboard's layout (' - ק ר א ט ו ן ם פ, backspace
@@ -46,7 +46,7 @@ A clean, customizable Android keyboard for English and Hebrew, styled after Gboa
 - A resident model and reusable sentence context reduce repeated work while typing. See [prediction behavior, model provenance and validation](docs/predictions.md).
 - Choose a model and reasoning level for each cloud text feature under **OpenAI**. Load available model IDs from your OpenAI account. Models with OpenAI's Fast mode also show a checkbox for it: quicker answers at a higher price.
 - AI usage and cost: **OpenAI → Usage & cost** shows input, output and cached token totals with USD cost estimates for today, the last 7 days and the last 30 days. A model breakdown is available. Cache-write charges and duration-billed speech are included separately.
-- AI stickers: type a message and tap **Sticker** beside the microphone, then preview, recreate or send it. Choose the image model and supported planning level under **OpenAI**. The draft is preserved. WhatsApp receives its native sticker type; other apps control how they handle the image. See [AI stickers](docs/stickers.md).
+- Stickers: the ones you made, the ones people sent you on WhatsApp, and free packs from [signalstickers.org](https://signalstickers.org/), each with a tab of its own. **New sticker** has an OpenAI image model draw one from your message, and every version is kept. Search works in English + Hebrew. See [stickers](docs/stickers.md).
 - Slide-left-on-backspace deletes whole words.
 - Emoji: every one the phone can draw, in one long list with your recent ones on top and kaomoji at the end
   (`assets/emoji/kaomoji.txt`). Hold an emoji for its skin tones, woman and man; your choice counts for all of
@@ -69,6 +69,7 @@ A clean, customizable Android keyboard for English and Hebrew, styled after Gboa
 - `keyboard/` — key layouts, drawing (`KeyboardView`), toolbar, panels, theme rendering
 - `settings/` — settings model, theme presets, storage
 - `backup/` — the encrypted `.yboard` file, saving and restoring
+- `stickers/` — making, keeping, finding and sending stickers, the catalogue of packs
 - `ui/` — the Yboard app screens (Jetpack Compose)
 
 ## Build

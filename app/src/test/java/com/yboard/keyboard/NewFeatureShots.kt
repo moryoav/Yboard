@@ -27,6 +27,24 @@ import com.yboard.keyboard.text.EmojiSearch
 import org.junit.Rule
 import org.junit.Test
 
+/** A keyboard at the bottom of a colorful screen. */
+internal fun Paparazzi.board(s: YboardSettings, setup: (KeyboardRootView) -> Unit = {}): View {
+    val ctx = context
+    val frame = FrameLayout(ctx)
+    frame.background = GradientDrawable(
+        GradientDrawable.Orientation.TL_BR,
+        intArrayOf(0xFF8EC5FC.toInt(), 0xFFB79CF7.toInt(), 0xFFF7A8C4.toInt()),
+    )
+    val root = KeyboardRootView(ctx, preview = true)
+    root.apply(s)
+    root.keyboard.setLayout(Layouts.build(Mode.LETTERS, s.activeLanguage, s.numberRow, true))
+    frame.addView(root, FrameLayout.LayoutParams(
+        FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM
+    ).apply { topMargin = (60 * ctx.resources.displayMetrics.density).toInt() })
+    setup(root)
+    return frame
+}
+
 class NewFeatureShots {
     @get:Rule
     val paparazzi = Paparazzi(
@@ -35,22 +53,7 @@ class NewFeatureShots {
         renderingMode = SessionParams.RenderingMode.SHRINK,
     )
 
-    private fun board(s: YboardSettings, setup: (KeyboardRootView) -> Unit = {}): View {
-        val ctx = paparazzi.context
-        val frame = FrameLayout(ctx)
-        frame.background = GradientDrawable(
-            GradientDrawable.Orientation.TL_BR,
-            intArrayOf(0xFF8EC5FC.toInt(), 0xFFB79CF7.toInt(), 0xFFF7A8C4.toInt()),
-        )
-        val root = KeyboardRootView(ctx, preview = true)
-        root.apply(s)
-        root.keyboard.setLayout(Layouts.build(Mode.LETTERS, s.activeLanguage, s.numberRow, true))
-        frame.addView(root, FrameLayout.LayoutParams(
-            FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM
-        ).apply { topMargin = (60 * ctx.resources.displayMetrics.density).toInt() })
-        setup(root)
-        return frame
-    }
+    private fun board(s: YboardSettings, setup: (KeyboardRootView) -> Unit = {}): View = paparazzi.board(s, setup)
 
     @Test fun suggestionStrip() = paparazzi.snapshot(board(YboardSettings()) {
         it.toolbar.setSuggestions(listOf("“helo”", "hello", "help"), 1)
@@ -83,19 +86,19 @@ class NewFeatureShots {
         EmojiSearch.load(root.context)
         val bar = EmojiSearchBar(root.context, {}, {})
         root.showSearchBar(bar)
-        bar.update("heart", EmojiSearch.search("heart"))
+        bar.text = "heart"
     })
 
     @Test fun emojiSearchHebrew() = paparazzi.snapshot(board(YboardSettings(theme = ThemePresets.dark, language = "he")) { root ->
         EmojiSearch.load(root.context)
         val bar = EmojiSearchBar(root.context, {}, {})
         root.showSearchBar(bar)
-        bar.update("לב", EmojiSearch.search("לב"))
+        bar.text = "לב"
     })
 
     private fun emojiPanel(s: YboardSettings) = paparazzi.snapshot(board(s) { root ->
         EmojiSearch.load(root.context)
-        root.showPanel(EmojiPanel(root.context, {}, {}, {}, {}, {}), null)
+        root.showPanel(EmojiPanel(root.context, {}, {}, {}, {}, {}, {}), null)
     })
 
     @Test fun emojiPanelWithSearch() = emojiPanel(YboardSettings(theme = ThemePresets.ocean))
@@ -107,7 +110,7 @@ class NewFeatureShots {
     /** With the navigation buttons at the side, Android always measures the keyboard twice: for the whole screen, then for its place. */
     @Test fun emojiTabsInLandscape() {
         EmojiSearch.load(paparazzi.context)
-        val panel = EmojiPanel(paparazzi.context, {}, {}, {}, {}, {})
+        val panel = EmojiPanel(paparazzi.context, {}, {}, {}, {}, {}, {})
         panel.applyTheme(YboardSettings(haptics = false))
         fun layOut() {
             for (width in listOf(2400, 2138)) panel.measure(

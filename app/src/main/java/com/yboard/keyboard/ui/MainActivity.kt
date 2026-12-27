@@ -2,6 +2,7 @@ package com.yboard.keyboard.ui
 
 import android.content.Intent
 import android.os.Bundle
+import android.widget.Toast
 import androidx.activity.BackEventCompat
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.PredictiveBackHandler
@@ -107,7 +108,9 @@ class MainActivity : ComponentActivity() {
 
     private fun handleLaunchRequest(intent: Intent?) {
         intent?.getStringExtra(EXTRA_OPEN)?.let { openRequest.value = it }
+        intent?.getStringExtra(EXTRA_MESSAGE)?.let { Toast.makeText(this, it, Toast.LENGTH_LONG).show() }
         intent?.removeExtra(EXTRA_OPEN)
+        intent?.removeExtra(EXTRA_MESSAGE)
     }
 
     companion object {
@@ -115,6 +118,8 @@ class MainActivity : ComponentActivity() {
         var visible = false
             private set
         const val EXTRA_OPEN = "open"
+        /** Why the keyboard opened the app. */
+        const val EXTRA_MESSAGE = "message"
         const val OPEN_VOICE = "voice"
         const val OPEN_ABOUT = "about"
         const val OPEN_UPDATES = "updates"

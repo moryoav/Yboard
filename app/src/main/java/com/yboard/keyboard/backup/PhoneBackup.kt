@@ -7,6 +7,7 @@ import android.provider.DocumentsContract
 import com.yboard.keyboard.settings.KeyboardTheme
 import com.yboard.keyboard.settings.Prefs
 import com.yboard.keyboard.settings.YboardSettings
+import com.yboard.keyboard.stickers.StickerStore
 import com.yboard.keyboard.text.FingerMap
 import com.yboard.keyboard.text.UserWords
 import com.yboard.keyboard.ui.cleanupImages
@@ -31,7 +32,8 @@ internal object PhoneBackup {
                 val photo = File(path)
                 photo.name.takeIf { photo.isFile }?.also { photos[it] = photo.readBytes() }
             }
-            val backup = Backup(settings, photos, recentEmoji, ApiKeyStore.get(context), words, nextWords, fingerMaps, Build.MODEL)
+            val backup = Backup(settings, photos, recentEmoji, ApiKeyStore.get(context), words, nextWords, fingerMaps, Build.MODEL,
+                StickerStore.export(context))
             prepared(context).writeBytes(BackupFile.lock(backup, password).bytes)
         }
     }
@@ -70,7 +72,7 @@ internal object PhoneBackup {
         }
     }
 
-    /** Replaces what is on the phone. Starts with everything that can fail, so a failure changes no settings or words. */
+    /** Replaces what is on the phone, but stickers are only added. Starts with everything that can fail, so a failure changes no settings or words. */
     suspend fun restore(context: Context, backup: Backup) = withContext(NonCancellable) {
         try {
             val settings = withContext(Dispatchers.IO) {
@@ -78,6 +80,7 @@ internal object PhoneBackup {
                 val paths = backup.photos.entries.withIndex().associate { (i, photo) ->
                     photo.key to File(context.filesDir, "bg_${now}_$i.jpg").apply { writeBytes(photo.value) }.absolutePath
                 }
+                StickerStore.restore(context, backup.stickers)
                 backup.openAiKey?.let { ApiKeyStore.set(context, it) }
                 backup.settings.withPhotos(paths::get)
             }

@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The OpenAI key, the clipboard history and what Yboard learned from your typing never leave the phone in backups. -->
+<!-- The OpenAI key, the clipboard history and what Yboard learned from your typing never leave the phone in backups.
+     Stickers would use up the 25 MB an app may back up, and then nothing at all would be. -->
 <full-backup-content>
     <exclude domain="sharedpref" path="yboard_secret.xml" />
     <exclude domain="sharedpref" path="yboard_clips.xml" />
@@ -7,4 +8,5 @@
     <exclude domain="sharedpref" path="yboard_finger.xml" />
     <exclude domain="sharedpref" path="yboard_words.xml" />
     <exclude domain="sharedpref" path="yboard_next.xml" />
+    <exclude domain="file" path="stickers" />
 </full-backup-content>

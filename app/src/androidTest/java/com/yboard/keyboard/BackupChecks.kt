@@ -9,6 +9,7 @@ import com.yboard.keyboard.settings.BgType
 import com.yboard.keyboard.settings.Prefs
 import com.yboard.keyboard.settings.ThemePresets
 import com.yboard.keyboard.settings.YboardSettings
+import com.yboard.keyboard.stickers.StickerStore
 import com.yboard.keyboard.text.FingerMap
 import com.yboard.keyboard.text.Pt
 import com.yboard.keyboard.text.UserWords
@@ -54,6 +55,8 @@ internal class BackupChecks(private val instrumentation: Instrumentation) {
         Prefs.update { settings }
         Prefs.saveRecentEmoji(listOf("🦔", "🍕"))
         ApiKeyStore.set(context, KEY)
+        val sticker = StickerStore.keep(context, Random(2).nextBytes(60_000), "Zorblax on a beach")
+        val picture = checkNotNull(StickerStore.read(context, sticker))
         val words = UserWords.export(context)
         val fingerMaps = FingerMap.export(context)
         val content = photo.readBytes()
@@ -79,6 +82,8 @@ internal class BackupChecks(private val instrumentation: Instrumentation) {
         Prefs.update { YboardSettings(hebrew = false) }
         Prefs.saveRecentEmoji(listOf("🚗"))
         ApiKeyStore.set(context, "sk-another-key-for-this-check")
+        StickerStore.remove(context, sticker)
+        val newer = StickerStore.keep(context, Random(3).nextBytes(60_000), "Made since the backup")
         photo.delete()
         File(context.filesDir, "bg_2.jpg").writeText("no theme uses this one")
         UserWords.clearAll(context)
@@ -110,6 +115,12 @@ internal class BackupChecks(private val instrumentation: Instrumentation) {
         val expected = theme.copy(bgImagePath = restored.absolutePath)
         check(Prefs.current == settings.copy(theme = expected, savedThemes = listOf(expected, ThemePresets.aurora)))
 
+        // Stickers come back with their text, and the ones made since stay.
+        val stickers = StickerStore.mine(context)
+        check(stickers.map { it.path to it.text } == listOf(newer, sticker).map { it.path to it.text })
+        check(StickerStore.read(context, stickers[1]).contentEquals(picture))
+        stickers.forEach { StickerStore.remove(context, it) }
+
         // A backup without a key leaves the key on the phone alone.
         PhoneBackup.restore(context, Backup(settings.copy(theme = ThemePresets.aurora, savedThemes = emptyList())))
         check(ApiKeyStore.get(context) == KEY && photos().isEmpty() && english.count("zorblax") == 0)
@@ -118,7 +129,7 @@ internal class BackupChecks(private val instrumentation: Instrumentation) {
     }
 
     private fun Backup.on(phone: String) =
-        Backup(settings, photos, recentEmoji, openAiKey, words, nextWords, fingerMaps, phone)
+        Backup(settings, photos, recentEmoji, openAiKey, words, nextWords, fingerMaps, phone, stickers)
 
     private fun photos() = context.filesDir.listFiles { file -> file.name.startsWith("bg_") }.orEmpty().toList()
 

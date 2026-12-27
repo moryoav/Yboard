@@ -88,17 +88,17 @@ internal fun BackupScreen(onBack: () -> Unit) {
 
     ScreenScaffold(Screen.BACKUP.title, onBack) {
         Section("Save a backup") {
-            Explanation("One .yboard file with your settings, themes, words and OpenAI key, encrypted with your password.")
+            Explanation("One .yboard file with your settings, themes, words, OpenAI key and the stickers you made, encrypted with your password.")
             WideButton(R.drawable.ic_save, "Save backup", saving) { choosingPassword = true }
         }
         Section("Restore a backup") {
-            Explanation("Replaces the settings, themes and words on this phone with the ones from the file.")
+            Explanation("Replaces the settings, themes and words on this phone with the ones from the file. Stickers are added to the ones you have.")
             WideButton(R.drawable.ic_restore, "Choose a .yboard file", picked != null && file == null, ButtonDefaults.filledTonalButtonColors()) {
                 pick.launch(arrayOf(BACKUP_TYPE))
             }
         }
         Section("Not in the backup") {
-            Explanation("Clipboard history, AI usage, the typing log and the Gemma download.")
+            Explanation("Clipboard history, sticker packs, AI usage, the typing log and the Gemma download.")
         }
     }
 
@@ -119,7 +119,7 @@ internal fun BackupScreen(onBack: () -> Unit) {
             .format(Instant.ofEpochMilli(chosen.created).atZone(ZoneId.systemDefault()))
         PasswordDialog(
             title = "Restore this backup?",
-            text = "Saved on $date. It replaces the settings, themes and words on this phone, and the OpenAI key if it has one.",
+            text = "Saved on $date. It replaces the settings, themes and words on this phone, and the OpenAI key if it has one. Stickers are added.",
             button = "Restore", failure = "Couldn't restore the backup.", new = false,
             onCancel = { picked = null },
         ) { password ->

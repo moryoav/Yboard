@@ -5,9 +5,11 @@ import android.content.Context
 import android.graphics.Canvas
 import android.os.Build
 import android.util.Log
+import android.view.Gravity
 import android.view.View
 import android.widget.FrameLayout
 import android.widget.LinearLayout
+import android.widget.TextView
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import com.yboard.keyboard.settings.ToolbarShortcut
@@ -52,6 +54,8 @@ class KeyboardRootView(context: Context, private val preview: Boolean) : LinearL
         private set
     private var navInset = 0
     private val density = resources.displayMetrics.density
+    private val message = TextView(context)
+    private val hideMessage = Runnable { message.visibility = View.GONE }
 
     init {
         orientation = VERTICAL
@@ -62,6 +66,15 @@ class KeyboardRootView(context: Context, private val preview: Boolean) : LinearL
         addView(autofillBar, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
         content.addView(keyboard, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT))
         addView(content, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+        message.visibility = View.GONE
+        message.gravity = Gravity.CENTER
+        message.sp(14f)
+        message.maxWidth = message.dip(340f)
+        message.setPadding(message.dip(16f), message.dip(10f), message.dip(16f), message.dip(10f))
+        message.accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        content.addView(message, FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.CENTER_HORIZONTAL,
+        ).apply { leftMargin = message.dip(12f); rightMargin = message.dip(12f) })
         if (!preview) {
             ViewCompat.setOnApplyWindowInsetsListener(this) { _, insets ->
                 val (pad, extra) = bottomSpace(insets)
@@ -194,6 +207,7 @@ class KeyboardRootView(context: Context, private val preview: Boolean) : LinearL
         panelView = view
         (view as? ThemedPanel)?.applyTheme(settings)
         content.addView(view, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, keyboard.desiredHeight()))
+        message.bringToFront()
         keyboard.cancelAllPointers()
         keyboard.visibility = View.INVISIBLE
         toolbar.active = action
@@ -224,6 +238,24 @@ class KeyboardRootView(context: Context, private val preview: Boolean) : LinearL
         searchBar?.let { removeView(it) }
         searchBar = null
         updateTopBar()
+    }
+
+    /** A short message over the keys. Android hides the usual kind when Yboard may not send notifications. */
+    fun showMessage(text: String) {
+        val covered = (panelView as? ThemedPanel)?.coversBar == true
+        message.visibility = View.VISIBLE  // before the text, or a screen reader doesn't read it out
+        message.text = text
+        // The colors of the keys the other way round, so that it stands out from them.
+        message.setTextColor(ThemeRender.popupColor(settings.theme))
+        message.background = rounded(ThemeRender.withAlpha(settings.theme.textColor, 1f), message.dip(14f).toFloat())
+        message.layoutParams = (message.layoutParams as FrameLayout.LayoutParams).apply { topMargin = message.dip(if (covered) 54f else 8f) }
+        message.bringToFront()
+        if (isAttachedToWindow) {
+            message.alpha = 0f
+            message.animate().alpha(1f).setDuration(150L).start()
+        }
+        removeCallbacks(hideMessage)
+        postDelayed(hideMessage, 2000L + 45L * text.length)
     }
 
     /** Shows suggestions for forms from autofill in place of the toolbar (empty lists = back to the toolbar). */

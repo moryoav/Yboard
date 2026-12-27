@@ -32,7 +32,7 @@ import java.text.DecimalFormat
 
 /** What voice typing and the other AI features send. One text for all pages, so that none of them is out of date. */
 internal const val VOICE_SENDS = "When you tap Stop, voice typing sends the recording, My words and the text of the field to OpenAI."
-internal const val AI_SENDS = "$VOICE_SENDS Stickers and emoji sprinkle send your message when you tap them. " +
+internal const val AI_SENDS = "$VOICE_SENDS New sticker sends the text it is made from, and emoji sprinkle sends your message. " +
     "With a key saved, Yboard also sends My words to OpenAI to find their spelling in the other language."
 
 /** The model IDs of your OpenAI account, once they were loaded. */
@@ -52,7 +52,7 @@ fun AiModelsScreen(settings: YboardSettings, onUsage: () -> Unit, onBack: () -> 
                 ModelRow(feature, settings)
                 statuses[feature]?.let { HintText(it) }
             }
-            HintText("Creates a transparent sticker from your message. Preview, recreate and send it from the keyboard. Image generation uses your OpenAI key and is billed separately from text.")
+            HintText("A new sticker is made only when you ask for one. Tap New sticker or Another version on the sticker screen. OpenAI bills each one separately from text. Stickers you have, and packs, cost nothing.")
             HintText("Speech models must support their transcription endpoint.")
             OutlinedButton(onClick = {
                 val key = ApiKeyStore.get(context)

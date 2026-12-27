@@ -1,6 +1,8 @@
 package com.yboard.keyboard.stickers
 
 import android.content.Context
+import android.os.Handler
+import android.os.Looper
 import android.util.Base64
 import com.yboard.keyboard.settings.AiFeature
 import com.yboard.keyboard.settings.AiModel
@@ -8,15 +10,15 @@ import com.yboard.keyboard.usage.TokenUsage
 import com.yboard.keyboard.usage.UsageStore
 import com.yboard.keyboard.voice.AiStatus
 import com.yboard.keyboard.voice.OpenAi
-import okhttp3.Call
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
-/** One text-to-image request. Credentials stay in the app; the selected model is never substituted. */
+/** Text-to-image requests. Credentials stay in the app; the selected model is never substituted. */
 object StickerImages {
     private val http by lazy {
         OpenAi.http.newBuilder().callTimeout(180, TimeUnit.SECONDS).readTimeout(180, TimeUnit.SECONDS).build()
@@ -38,14 +40,12 @@ object StickerImages {
                 if (choice.model.startsWith("gpt-image-2.6") && choice.effort in listOf("low", "medium", "high")) put("complexity", choice.effort)
             }
     }
-    fun call(key: String, message: String, choice: AiModel): Call = http.newCall(
-        Request.Builder().url("${OpenAi.API}/images/generations")
-            .header("Authorization", "Bearer $key")
-            .post(requestJson(message, choice).toString().toRequestBody("application/json".toMediaType())).build()
-    )
 
-    /** Run on the image worker, including decoding and WebP encoding. */
-    fun execute(context: Context, call: Call, choice: AiModel): StickerImage {
+    /** The finished sticker. Takes up to three minutes and costs money, so it is never called without being asked for. */
+    fun make(key: String, message: String, choice: AiModel): ByteArray {
+        val call = http.newCall(Request.Builder().url("${OpenAi.API}/images/generations")
+            .header("Authorization", "Bearer $key")
+            .post(requestJson(message, choice).toString().toRequestBody("application/json".toMediaType())).build())
         var accounted = false
         try { call.execute().use { response ->
             val body = response.body ?: error("The image service returned an empty response.")
@@ -55,7 +55,7 @@ object StickerImages {
                 while (true) {
                     val count = input.read(buffer)
                     if (count < 0) break
-                    check(bytes.size() + count <= 32 * 1024 * 1024) { "The generated image was too large. Try recreating it." }
+                    check(bytes.size() + count <= 32 * 1024 * 1024) { "The generated image was too large. Try again." }
                     bytes.write(buffer, 0, count)
                 }
             }
@@ -66,11 +66,11 @@ object StickerImages {
             accounted = true
             val encoded = result.optJSONArray("data")?.optJSONObject(0)?.optString("b64_json").orEmpty()
             check(encoded.isNotEmpty()) { "The image model returned no image. Choose a GPT Image model in Yboard → OpenAI." }
-            val image = StickerCodec.encode(context, Base64.decode(encoded, Base64.DEFAULT), choice.model)
+            val sticker = StickerCodec.encode(Base64.decode(encoded, Base64.DEFAULT))
             AiStatus.report(AiFeature.STICKER, "Last sticker created with ${choice.model}")
-            return image
+            return sticker
         } } catch (error: Throwable) {
-            // A cancelled or broken connection can leave a billed generation without returned usage.
+            // A broken connection can leave a billed generation without returned usage.
             if (!accounted && (error !is OpenAi.ApiError || error.code >= 500)) {
                 UsageStore.record(AiFeature.STICKER, choice.model, TokenUsage(reported = false))
             }
@@ -79,16 +79,36 @@ object StickerImages {
     }
 
     fun friendly(error: Throwable): String = when (error) {
-        is IllegalArgumentException, is IllegalStateException -> error.message ?: "Couldn't prepare the sticker. Try recreating it."
+        is IllegalArgumentException, is IllegalStateException -> error.message ?: "Couldn't prepare the sticker. Try again."
         else -> OpenAi.friendly(error)
     }
 }
 
-/** Request tokens are tied to one editor session. A late result cannot replace a newer preview. */
-class StickerRequestGate {
-    private var version = 0
-    private var open = true
-    fun next(): Int { check(open); return ++version }
-    fun accepts(token: Int) = open && token == version
-    fun close() { open = false; version++ }
+/** Makes stickers one after the other. Every result is kept, also when nobody waits for it any more: it is paid for. */
+internal object StickerMaker {
+    private val worker = Executors.newSingleThreadExecutor()
+    private val main = Handler(Looper.getMainLooper())
+    /** The texts stickers are being made from. Only used on the main thread. */
+    private val busy = HashSet<String>()
+    /** Hears when one is done, with the reason if that didn't work. */
+    var onDone: (text: String, problem: String?) -> Unit = { _, _ -> }
+    /** Replaced in tests, which must not cost anything. */
+    var paint: (key: String, text: String, choice: AiModel) -> ByteArray = StickerImages::make
+
+    fun isBusy(text: String) = text in busy
+
+    fun make(context: Context, key: String, text: String, choice: AiModel) {
+        if (!busy.add(text)) return
+        val app = context.applicationContext
+        worker.execute {
+            val problem = try {
+                StickerStore.keep(app, paint(key, text, choice), text)
+                null
+            } catch (error: Throwable) {
+                AiStatus.report(AiFeature.STICKER, "Last sticker request failed")
+                StickerImages.friendly(error)
+            }
+            main.post { busy.remove(text); onDone(text, problem) }
+        }
+    }
 }

@@ -8,21 +8,16 @@ import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
 import android.text.InputType
-import android.view.InputDevice
 import android.view.MotionEvent
 import android.view.View
-import android.view.ViewConfiguration
-import android.view.ViewGroup
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.inputmethod.EditorInfo
 import android.widget.ListView
-import android.widget.TextView
 import com.yboard.keyboard.ime.TypingDiagnostics
 import com.yboard.keyboard.ime.YboardIME
 import com.yboard.keyboard.keyboard.EmojiPanel
 import com.yboard.keyboard.keyboard.KeyDef
 import com.yboard.keyboard.keyboard.KeyType
-import com.yboard.keyboard.keyboard.KeyboardRootView
 import com.yboard.keyboard.keyboard.KeyboardView
 import com.yboard.keyboard.keyboard.ToolbarView
 import com.yboard.keyboard.local.QwenModel
@@ -47,28 +42,7 @@ import org.json.JSONObject
 import kotlin.math.roundToInt
 
 /** Real service, separate app editor and actual local model. Synthetic text only. */
-internal class PredictionImeChecks(private val instrumentation: Instrumentation) {
-    private lateinit var ime: YboardIME
-    private fun onMain(block: () -> Unit) {
-        var failure: Throwable? = null
-        instrumentation.runOnMainSync { try { block() } catch (error: Throwable) { failure = error } }
-        failure?.let { throw it }
-    }
-    private fun field(name: String) = YboardIME::class.java.getDeclaredField(name).apply { isAccessible = true }
-    @Suppress("UNCHECKED_CAST") private fun slots() = field("slotWords").get(ime) as List<String>
-    private fun root() = field("root").get(ime) as KeyboardRootView
-    private fun keyboard() = root().keyboard
-    private fun pendingSwipes() = (field("pendingSwipes").get(ime) as Collection<*>).size
-    private fun text() = ime.currentInputConnection?.getTextBeforeCursor(SentenceContext.READ_LIMIT, 0)?.toString().orEmpty()
-    private fun draft() = text() + ime.currentInputConnection.getTextAfterCursor(SentenceContext.READ_LIMIT, 0)?.toString().orEmpty()
-    private fun tapToolbar(x: Float, toolbar: ToolbarView = root().toolbar) {
-        val downTime = SystemClock.uptimeMillis()
-        for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
-            val event = MotionEvent.obtain(downTime, SystemClock.uptimeMillis(), action, x, toolbar.height / 2f, 0)
-            try { check(toolbar.dispatchTouchEvent(event)) } finally { event.recycle() }
-        }
-    }
-
+internal class PredictionImeChecks(instrumentation: Instrumentation) : ImeChecks(instrumentation) {
     private fun suggestionCenters(toolbar: ToolbarView): Map<Int, Float> {
         val slotAt = ToolbarView::class.java.getDeclaredMethod("slotAt", java.lang.Float.TYPE).apply { isAccessible = true }
         return (0 until toolbar.width step 4).groupBy { slotAt.invoke(toolbar, it.toFloat()) as Int }
@@ -88,41 +62,6 @@ internal class PredictionImeChecks(private val instrumentation: Instrumentation)
         word.drop(1).forEach { send(MotionEvent.ACTION_MOVE, centers.getValue(it)) }
         beforeLift()
         send(MotionEvent.ACTION_UP, centers.getValue(word.last()))
-    }
-    private fun await(label: String, timeoutMs: Long = 20_000, condition: () -> Boolean): Long {
-        val start = SystemClock.elapsedRealtime()
-        while (SystemClock.elapsedRealtime() - start < timeoutMs) {
-            var passed = false
-            onMain { passed = condition() }
-            if (passed) return SystemClock.elapsedRealtime() - start
-            SystemClock.sleep(25)
-        }
-        var details = ""
-        onMain { details = "text=${text()}; slots=${slots()}; pending=${pendingSwipes()}; status=${com.yboard.keyboard.local.LocalQwen.status.value}" }
-        error("Timed out: $label; $details")
-    }
-    private fun launch(value: String, inputType: Int = 131073, options: Int = 0): Boolean {
-        val encoded = java.util.Base64.getEncoder().encodeToString(value.toByteArray(Charsets.UTF_8))
-        val command = "am start -W -n com.yboard.keyboard.probe/com.yboard.keyboard.test.EditorProbeActivity -f 0x10008000 --es text64 '$encoded' --ei inputType $inputType --ei imeOptions $options"
-        instrumentation.uiAutomation.executeShellCommand(command).use { fd -> java.io.FileInputStream(fd.fileDescriptor).use { it.readBytes() } }
-        SystemClock.sleep(1000)
-        var found = false
-        val deadline = SystemClock.elapsedRealtime() + 5000
-        while (!found && SystemClock.elapsedRealtime() < deadline) {
-            onMain {
-                val type = Class.forName("android.app.ActivityThread")
-                val thread = type.getDeclaredMethod("currentActivityThread").invoke(null)
-                val services = type.getDeclaredField("mServices").apply { isAccessible = true }.get(thread) as Map<*, *>
-                services.values.filterIsInstance<YboardIME>().firstOrNull { it.isInputViewShown && it.currentInputConnection != null }
-                    ?.let { ime = it; found = true }
-            }
-            if (!found) SystemClock.sleep(100)
-        }
-        // OnePlus routes password fields to its protected system keyboard.
-        if (!found && inputType == 129) return false
-        check(found) { "IME service was not started by the probe editor" }
-        await("synthetic editor connection") { text() == value }
-        return true
     }
 
     fun checkComposerToolbar(): String {
@@ -376,38 +315,11 @@ internal class PredictionImeChecks(private val instrumentation: Instrumentation)
         fun tapEmoji() = tapToolbar(suggestionCenters(root().toolbar).getValue(slots().lastIndex))
         fun offers(emoji: String) = slots().lastOrNull() == emoji
         fun panel() = root().panelView as? EmojiPanel
-        fun views(view: View): Sequence<View> = sequence {
-            yield(view)
-            if (view is ViewGroup) for (i in 0 until view.childCount) yieldAll(views(view.getChildAt(i)))
-        }
-        fun center(view: View) = IntArray(2).also(view::getLocationOnScreen).let { Pt(it[0] + view.width / 2f, it[1] + view.height / 2f) }
-        fun shown(text: String, inside: View) =
-            views(inside).filterIsInstance<TextView>().firstOrNull { it.isShown && it.text.toString() == text }
         fun inList(text: String) = shown(text, views(root()).filterIsInstance<ListView>().single())
-        fun described(text: String) = views(root()).single { it.isShown && it.contentDescription == text }
         fun choices(owner: View): View? {
             val touch = owner.javaClass.getDeclaredField("touch").apply { isAccessible = true }.get(owner)!!
             return touch.javaClass.getDeclaredField("choices").apply { isAccessible = true }.get(touch) as View?
         }
-        /** A real finger on the screen: down on the first point, held there, and up on the last one. */
-        fun touch(vararg points: Pt, holdMs: Long = 0) {
-            val started = SystemClock.uptimeMillis()
-            fun send(action: Int, point: Pt) {
-                val event = MotionEvent.obtain(started, SystemClock.uptimeMillis(), action, point.x, point.y, 0)
-                event.source = InputDevice.SOURCE_TOUCHSCREEN
-                try { check(instrumentation.uiAutomation.injectInputEvent(event, true)) } finally { event.recycle() }
-            }
-            send(MotionEvent.ACTION_DOWN, points.first())
-            SystemClock.sleep(holdMs)
-            points.drop(1).forEach { send(MotionEvent.ACTION_MOVE, it) }
-            send(MotionEvent.ACTION_UP, points.last())
-        }
-        fun find(what: () -> View?): Pt {
-            var point: Pt? = null
-            await("a view to touch") { what()?.takeIf { it.width > 0 }?.let { point = center(it) }; point != null }
-            return point!!
-        }
-        val hold = ViewConfiguration.getLongPressTimeout() + 250L
         try {
             onMain {
                 Prefs.saveRecentEmoji(emptyList())

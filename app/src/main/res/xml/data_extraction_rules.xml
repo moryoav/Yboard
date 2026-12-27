@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- The OpenAI key and the clipboard history never leave the phone in backups or phone-to-phone transfers.
-     What Yboard learned from your typing moves to a new phone directly, but not through a cloud backup. -->
+     What Yboard learned from your typing and your stickers move to a new phone directly, but not through a cloud backup.
+     That has room for 25 MB, and stickers over that would keep all the rest out of it too. -->
 <data-extraction-rules>
     <cloud-backup>
         <exclude domain="sharedpref" path="yboard_secret.xml" />
@@ -9,6 +10,7 @@
         <exclude domain="sharedpref" path="yboard_finger.xml" />
         <exclude domain="sharedpref" path="yboard_words.xml" />
         <exclude domain="sharedpref" path="yboard_next.xml" />
+        <exclude domain="file" path="stickers" />
     </cloud-backup>
     <device-transfer>
         <exclude domain="sharedpref" path="yboard_secret.xml" />

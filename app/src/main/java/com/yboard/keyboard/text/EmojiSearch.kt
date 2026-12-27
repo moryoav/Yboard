@@ -21,7 +21,7 @@ object EmojiSearch {
     /** Words that only look like one of [byWord] with a prefix or an ending. */
     @Volatile private var notWords: Set<String> = emptySet()
     @Volatile private var kaomoji: List<String>? = null
-    private val glyphPaint = Paint()
+    private val glyphPaint by lazy { Paint() }
 
     /** Call off the main thread. */
     @Synchronized
@@ -117,6 +117,35 @@ object EmojiSearch {
             .map { it.emoji }
         // For an everyday word, what people mean by it goes first ("love" -> ❤️, not 🏩).
         return (listOfNotNull(forWord(q.replace('’', '\'').replace('׳', '\''))) + found).distinct().take(limit)
+    }
+
+    /** What a Hebrew [query] is in English, best first ("חתול" -> cat): the words that the same emoji have, and no others. */
+    fun inEnglish(query: String): List<String> {
+        val entries = list?.entries ?: return emptyList()
+        val word = query.trim()
+        if (word.none { it in 'א'..'ת' }) return emptyList()
+        return sequenceOf(word, word.removeSuffix("ים").removeSuffix("ות")).map { english(it, entries) }.firstOrNull { it.isNotEmpty() }.orEmpty()
+    }
+
+    private fun english(hebrew: String, entries: List<EmojiList.Entry>): List<String> {
+        val all = HashMap<String, Int>()
+        val shared = HashMap<String, Int>()
+        var hits = 0
+        for (entry in entries) {
+            val hit = entry.he.any { it == hebrew || hebrew in it.split(' ') }
+            if (hit) hits++
+            for (word in entry.en.flatMap { it.split(' ', ':', '-') }.toSet()) {
+                all.merge(word, 1, Int::plus)
+                if (hit) shared.merge(word, 1, Int::plus)
+            }
+        }
+        val scores = shared.mapValuesTo(HashMap()) { (word, both) -> both.toFloat() / (hits + all.getValue(word) - both) }
+        // The everyday words for the same emoji count too.
+        byWord[hebrew]?.let { emoji ->
+            byWord.forEach { (word, other) -> if (other == emoji && word.none { it in 'א'..'ת' }) scores.merge(word, 0.3f, Float::plus) }
+        }
+        val best = scores.values.maxOrNull() ?: return emptyList()
+        return scores.filterValues { it >= maxOf(0.3f, best * 0.6f) }.entries.sortedWith(compareBy({ -it.value }, { it.key })).map { it.key }
     }
 
     /** Kaomoji from `assets/emoji/kaomoji.txt` (lines starting with '#' are category titles). */

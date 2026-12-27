@@ -313,7 +313,7 @@ class KeyboardShots {
     })
 
     @Test fun emojiPanel() = paparazzi.snapshot(board(YboardSettings(theme = ThemePresets.aurora)) { r ->
-        EmojiPanel(r.context, {}, {}, {}, {}, {}) to null
+        EmojiPanel(r.context, {}, {}, {}, {}, {}, {}) to null
     })
 
     @Test fun editPanel() = paparazzi.snapshot(board(YboardSettings(theme = ThemePresets.light)) { r ->

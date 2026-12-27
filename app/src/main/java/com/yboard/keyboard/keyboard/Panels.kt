@@ -36,6 +36,9 @@ import kotlin.math.roundToInt
 
 private fun View.dp(v: Float): Int = (v * resources.displayMetrics.density).roundToInt()
 
+/** The panels speak the language of the letters on the keyboard. */
+internal fun YboardSettings.say(en: String, he: String) = if (activeLanguage == "he") he else en
+
 internal fun rounded(color: Int, radius: Float): Drawable =
     GradientDrawable().apply { cornerRadius = radius; setColor(color) }
 

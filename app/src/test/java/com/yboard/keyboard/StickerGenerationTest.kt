@@ -2,7 +2,6 @@ package com.yboard.keyboard
 
 import com.yboard.keyboard.settings.*
 import com.yboard.keyboard.stickers.StickerImages
-import com.yboard.keyboard.stickers.StickerRequestGate
 import com.yboard.keyboard.usage.*
 import org.junit.Assert.*
 import org.junit.Test
@@ -39,14 +38,6 @@ class StickerGenerationTest {
         for (message in listOf(" ", "a".repeat(1501))) {
             assertThrows(IllegalArgumentException::class.java) { StickerImages.requestJson(message, AiModel("gpt-image-2.6-flare")) }
         }
-    }
-    @Test fun lateResultsCannotReplaceARecreationOrClosedSession() {
-        val gate = StickerRequestGate()
-        val first = gate.next(); val second = gate.next()
-        assertFalse(gate.accepts(first)); assertTrue(gate.accepts(second))
-        gate.close()
-        assertFalse(gate.accepts(second))
-        assertThrows(IllegalStateException::class.java) { gate.next() }
     }
     @Test fun imageInputAndOutputUseTheirImageApiRates() {
         val charge = UsagePricing.estimate("gpt-image-2.6-flare", TokenUsage(input = 1000, cached = 200, output = 2000))

@@ -221,8 +221,10 @@ fun AboutScreen(onBack: () -> Unit, onDiagnostics: () -> Unit, updateRequest: St
                 "What you type with the keys stays on this phone, except when you use an AI feature. " +
                     "The words Yboard learns from it stay here too. Word predictions and swiping work without the internet.\n\n" +
                     "The AI features use your own OpenAI key. $AI_SENDS\n\n" +
+                    "Stickers you make stay on this phone. WhatsApp's are read only from the folder you choose. " +
+                    "Packs come from signalstickers.org and Signal's servers. They see your internet address and which packs you look at, but none of your text.\n\n" +
                     "A backup file is encrypted with your password and goes only where you save it. Android's own backup, if it is on, " +
-                    "includes your settings and My words, but not your OpenAI key, clipboard history or learned words.\n\n" +
+                    "includes your settings and My words, but not your OpenAI key, clipboard history, learned words or stickers.\n\n" +
                     "Update checks contact GitHub without sending keyboard text or your OpenAI key. The Gemma download sends no typing text.",
                 style = MaterialTheme.typography.bodyMedium,
                 modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp),
@@ -234,6 +236,7 @@ fun AboutScreen(onBack: () -> Unit, onDiagnostics: () -> Unit, updateRequest: St
                     "Dictionaries: Android Open Source Project keyboard word lists, Apache License 2.0. " +
                     "Includes Dictionaries © Lexiteria LLC. Used by permission.\n" +
                     "Emoji search words: Unicode CLDR, Unicode License v3.\n" +
+                    "Sticker packs: the catalogue of signalstickers.org. Each pack belongs to the people who made it.\n" +
                     "Predictions: Google's Gemma 3 270M, cut to English and Hebrew by Yboard, under the Gemma Terms of Use.\n" +
                     "Inference runtime: llama.cpp, MIT License.",
                 style = MaterialTheme.typography.bodyMedium,

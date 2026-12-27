@@ -20,7 +20,7 @@ import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.PBEKeySpec
 import javax.crypto.spec.SecretKeySpec
 
-/** What a backup holds. The clipboard history, AI usage, the typing log and Gemma are left out on purpose. */
+/** What a backup holds. The clipboard history, AI usage, the typing log, Gemma and sticker packs are left out on purpose. */
 internal class Backup(
     /** Names a background photo by its key in [photos], not by its path on the phone. */
     val settings: YboardSettings,
@@ -33,6 +33,8 @@ internal class Backup(
     val fingerMaps: Map<String, String> = emptyMap(),
     /** The phone model, because the finger map only fits the phone it was learned on. */
     val phone: String = "",
+    /** The files of the stickers you made. Empty in backups from before 1.40.0. */
+    val stickers: Map<String, ByteArray> = emptyMap(),
 ) {
     fun pack(): ByteArray {
         val content = JSONObject()
@@ -43,9 +45,9 @@ internal class Backup(
         ZipOutputStream(packed).use { zip ->
             zip.putNextEntry(ZipEntry(CONTENT))
             zip.write(content.toString().toByteArray())
-            photos.forEach { (name, photo) ->
-                zip.putNextEntry(ZipEntry(PHOTOS + name))
-                zip.write(photo)
+            for ((folder, files) in listOf(PHOTOS to photos, STICKERS to stickers)) files.forEach { (name, file) ->
+                zip.putNextEntry(ZipEntry(folder + name))
+                zip.write(file)
             }
         }
         return packed.toByteArray()
@@ -54,6 +56,7 @@ internal class Backup(
     companion object {
         private const val CONTENT = "backup.json"
         private const val PHOTOS = "photos/"
+        private const val STICKERS = "stickers/"
 
         fun unpack(packed: ByteArray): Backup {
             val files = LinkedHashMap<String, ByteArray>()
@@ -64,15 +67,17 @@ internal class Backup(
                 }
             }
             val content = JSONObject(checkNotNull(files.remove(CONTENT)).decodeToString())
+            fun filesIn(folder: String) = files.filterKeys { it.startsWith(folder) }.mapKeys { it.key.removePrefix(folder) }
             fun strings(name: String) = content.getJSONObject(name).let { o -> o.keys().asSequence().associateWith(o::getString) }
             val emoji = content.getJSONArray("recentEmoji")
             return Backup(
                 settings = YboardSettings.fromJson(content.getString("settings")),
-                photos = files.mapKeys { it.key.removePrefix(PHOTOS) },
+                photos = filesIn(PHOTOS),
                 recentEmoji = List(emoji.length(), emoji::getString),
                 openAiKey = if (content.has("openAiKey")) content.getString("openAiKey") else null,
                 words = strings("words"), nextWords = strings("nextWords"), fingerMaps = strings("fingerMaps"),
                 phone = content.getString("phone"),
+                stickers = filesIn(STICKERS),
             )
         }
     }

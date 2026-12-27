@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.40.0
+
+- Added a sticker screen with a tab for recently used stickers, the ones you made, WhatsApp's and each pack. A tap sends a sticker, and the screen stays open for the next one. Hold a sticker to see it large, or to delete it.
+- Stickers you make are now kept, newest first, and a `.yboard` backup has them too. The ones from the last days are taken over.
+- The sticker button now opens this screen at any time, also with nothing in the box. A sticker is made only when you tap New sticker. It shows much larger, every version of it is kept, and you can leave while it is being made.
+- Added the stickers people sent you on WhatsApp. Choose WhatsApp's folder once, and they show up in a tab. They stay on your phone.
+- Added free sticker packs. The plus opens the catalogue of signalstickers.org with about 6,800 packs, around 50 of them in Hebrew. Look through topics or search. No account is needed.
+- Added a search for stickers in English and Hebrew. It finds yours by the text they were made from, and packs by emoji and name.
+- Added a key that switches between emoji and stickers.
+- Fixed short messages that Android hid when Yboard may not send notifications, for example after tapping ✨ with nothing in the box. They now show inside the keyboard.
+
 ## 1.39.0
 
 - Added all the emoji your phone can show: up to 1,900 instead of 650. They are in one long list, with your recent ones on top and a tab for every category.

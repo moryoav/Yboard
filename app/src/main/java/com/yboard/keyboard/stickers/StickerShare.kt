@@ -27,11 +27,13 @@ object StickerShare {
         else -> null
     }
 
+    fun mimeTypeFor(editor: EditorInfo) = mimeTypeFor(EditorInfoCompat.getContentMimeTypes(editor).toList())
+
     fun uri(context: Context, file: File): Uri = FileProvider.getUriForFile(context, "${context.packageName}.stickers", file)
 
     fun send(context: Context, connection: InputConnection?, editor: EditorInfo?, file: File): Result {
         if (connection == null || editor == null) return Result.UNSUPPORTED
-        val mime = mimeTypeFor(EditorInfoCompat.getContentMimeTypes(editor).toList()) ?: return Result.UNSUPPORTED
+        val mime = mimeTypeFor(editor) ?: return Result.UNSUPPORTED
         return try {
             val content = InputContentInfoCompat(uri(context, file), ClipDescription("Yboard sticker", arrayOf(mime)), null)
             val accepted = InputConnectionCompat.commitContent(connection, editor, content,

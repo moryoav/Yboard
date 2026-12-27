@@ -364,7 +364,7 @@ class ToolbarView(context: Context) : View(context) {
             ))
         }
         if (listener != null && showsSticker()) {
-            info.addAction(AccessibilityNodeInfo.AccessibilityAction(R.id.action_create_sticker, "Create sticker from message"))
+            info.addAction(AccessibilityNodeInfo.AccessibilityAction(R.id.action_stickers, "Stickers"))
         }
         if (listener != null && showingClipboard) {
             info.addAction(AccessibilityNodeInfo.AccessibilityAction(R.id.action_paste_clipboard, context.getString(R.string.paste_clipboard_text)))
@@ -391,7 +391,7 @@ class ToolbarView(context: Context) : View(context) {
                 return true
             }
         }
-        if (action == R.id.action_create_sticker && showsSticker()) {
+        if (action == R.id.action_stickers && showsSticker()) {
             listener?.let {
                 it.onToolbar(STICKER)
                 return true

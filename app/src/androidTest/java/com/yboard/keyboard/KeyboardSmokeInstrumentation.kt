@@ -77,12 +77,16 @@ class KeyboardSmokeInstrumentation : Instrumentation() {
                 result.putString("result", BackupChecks(this).run())
             } else if (mode == "update_notifications") {
                 result.putString("result", UpdateNotificationChecks(this).run(args.getString("scenario").orEmpty()))
-            } else if (mode == "sticker_local") {
-                var text = ""
-                var failure: Throwable? = null
-                runOnMainSync { try { text = StickerLocalChecks.run(targetContext, context.assets) } catch (error: Throwable) { failure = error } }
-                failure?.let { throw it }
-                result.putString("result", text)
+            } else if (mode == "sticker_pictures") {
+                result.putString("result", StickerChecks(this).pictures())
+            } else if (mode == "stickers") {
+                result.putString("result", StickerChecks(this).own())
+            } else if (mode == "sticker_packs") {
+                result.putString("result", StickerChecks(this).packs())
+            } else if (mode == "sticker_whatsapp") {
+                result.putString("result", StickerChecks(this).whatsApp())
+            } else if (mode == "sticker_many") {
+                result.putString("result", StickerChecks(this).many(args.getString("count", "500").toInt()))
             } else if (mode == "image_models") {
                 val key = ApiKeyStore.get(targetContext) ?: error("No saved API key")
                 result.putString("result", OpenAi.models(key).filter { it.startsWith("gpt-image") }.joinToString())

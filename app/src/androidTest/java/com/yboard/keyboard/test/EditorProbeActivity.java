@@ -28,6 +28,17 @@ public class EditorProbeActivity extends Activity {
         String encoded = getIntent().getStringExtra("text64");
         if (encoded != null) initial = new String(android.util.Base64.decode(encoded, android.util.Base64.DEFAULT), java.nio.charset.StandardCharsets.UTF_8);
         if (initial != null) { editor.setText(initial); editor.setSelection(initial.length()); }
+        if (getIntent().getBooleanExtra("stickers", false)) editor.setOnReceiveContentListener(new String[]{"image/*"}, (view, content) -> {
+            // Says what came, where a chat would show it.
+            android.net.Uri place = content.getClip().getItemAt(0).getUri();
+            try (java.io.InputStream input = getContentResolver().openInputStream(place)) {
+                android.graphics.Bitmap sticker = android.graphics.BitmapFactory.decodeStream(input);
+                editor.append("[" + content.getClip().getDescription().getMimeType(0) + " " + sticker.getWidth() + "x" + sticker.getHeight() + "]");
+            } catch (Exception error) { editor.append("[" + error + "]"); }
+            // Like chats that start their box again after each sticker.
+            getSystemService(InputMethodManager.class).restartInput(editor);
+            return null;
+        });
         column.addView(editor, new LinearLayout.LayoutParams(-1, 240));
         setContentView(column);
         editor.requestFocus();

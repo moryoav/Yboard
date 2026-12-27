@@ -29,6 +29,7 @@ class BackupTest {
         nextWords = mapOf("en" to "my 3 zorblax 3"),
         fingerMaps = mapOf("en OFF upright" to "l 5.0 -0.4 0.1"),
         phone = "Test phone",
+        stickers = mapOf("1798200000000-0123abcd.webp" to Random(3).nextBytes(50_000), "1798200000000-0123abcd.txt" to "יום הולדת".toByteArray()),
     )
 
     @Test fun everythingComesBack() {
@@ -41,7 +42,7 @@ class BackupTest {
         val opened = checkNotNull(Backup.unpack(Backup(YboardSettings()).pack()))
         assertEquals(YboardSettings(), opened.settings)
         assertNull(opened.openAiKey)
-        assertTrue(opened.photos.isEmpty() && opened.words.isEmpty() && opened.recentEmoji.isEmpty())
+        assertTrue(opened.photos.isEmpty() && opened.words.isEmpty() && opened.recentEmoji.isEmpty() && opened.stickers.isEmpty())
     }
 
     @Test fun onlyTheRightPasswordOpensIt() {
@@ -51,7 +52,7 @@ class BackupTest {
 
     @Test fun nothingCanBeReadWithoutThePassword() {
         val text = locked.bytes.toString(Charsets.ISO_8859_1)
-        for (secret in listOf("sk-test", "orblax", "settings", "backup.json", "bg_1"))
+        for (secret in listOf("sk-test", "orblax", "settings", "backup.json", "bg_1", "0123abcd"))
             assertFalse(secret, secret in text)
         // The same content never looks the same twice.
         val again = BackupFile.lock(backup, PASSWORD, DATE).bytes
@@ -92,6 +93,7 @@ class BackupTest {
         assertEquals("sk-test-not-a-real-key", opened.openAiKey)
         assertEquals(backup.words, opened.words)
         assertEquals("a photo", opened.photos.getValue("bg_1.jpg").decodeToString())
+        assertTrue(opened.stickers.isEmpty())
     }
 
     @Test fun whatFollowsAWordIsReplacedInPlace() {
@@ -110,13 +112,14 @@ class BackupTest {
     }
 
     @Test fun androidsOwnBackupLeavesOutWhatIsPrivate() {
-        fun leftOut(file: String, section: String) = Regex("path=\"(\\w+)\\.xml\"").findAll(
+        fun leftOut(file: String, section: String) = Regex("path=\"(\\w+)(\\.xml)?\"").findAll(
             File("src/main/res/xml/$file.xml").readText().substringAfter("<$section>").substringBefore("</$section>")
         ).map { it.groupValues[1] }.toSet()
         val private = setOf("yboard_secret", Prefs.CLIPS_FILE, "yboard_finger", "yboard_typing_diagnostics")
         val learned = setOf("yboard_words", "yboard_next")
-        assertEquals(private + learned, leftOut("backup_rules", "full-backup-content"))
-        assertEquals(private + learned, leftOut("data_extraction_rules", "cloud-backup"))
+        val large = setOf("stickers")
+        assertEquals(private + learned + large, leftOut("backup_rules", "full-backup-content"))
+        assertEquals(private + learned + large, leftOut("data_extraction_rules", "cloud-backup"))
         assertEquals(private, leftOut("data_extraction_rules", "device-transfer"))
     }
 
@@ -124,6 +127,8 @@ class BackupTest {
         assertEquals(backup.settings, other.settings)
         assertEquals(backup.photos.keys, other.photos.keys)
         backup.photos.forEach { (name, photo) -> assertArrayEquals(photo, other.photos[name]) }
+        assertEquals(backup.stickers.keys, other.stickers.keys)
+        backup.stickers.forEach { (name, file) -> assertArrayEquals(file, other.stickers[name]) }
         assertEquals(backup.recentEmoji, other.recentEmoji)
         assertEquals(backup.openAiKey, other.openAiKey)
         assertEquals(backup.words, other.words)
