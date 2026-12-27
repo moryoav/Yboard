@@ -9,6 +9,7 @@ import android.graphics.drawable.Drawable
 import android.os.Handler
 import android.os.Looper
 import android.os.Bundle
+import android.os.SystemClock
 import android.text.TextPaint
 import android.text.TextUtils
 import android.view.accessibility.AccessibilityEvent
@@ -44,6 +45,8 @@ class ToolbarView(context: Context) : View(context) {
         fun onSuggestion(index: Int) {}
         fun onSuggestionLongPress(index: Int) {}
         fun onClipboardSuggestion() {}
+        fun onDictation() {}
+        fun onDictationDiscarded() {}
     }
 
     var listener: Listener? = null
@@ -80,16 +83,24 @@ class ToolbarView(context: Context) : View(context) {
     private var shortcutsPinned = false
 
     private var voiceStatus: String? = null
-    private var voiceRecording = false
-    private var voiceRetry = false
+    private var voiceSeconds: Int? = null
+    private val voiceRecording get() = voiceSeconds != null
 
-    fun setVoiceRetry(available: Boolean) {
-        if (available == voiceRetry) return
-        voiceRetry = available
-        invalidate()
-    }
-    private val waveform = FloatArray(21)
-    private var waveformHead = 0
+    /** Something you dictated is still being written. A circle turns in the microphone's place, also while you type. */
+    var voiceBusy = false
+        set(value) {
+            if (field == value) return
+            field = value
+            updateProcessingAnimation()
+            invalidate()
+        }
+
+    /** How loud you were, a bar for each. The ring holds more of them than the widest strip shows. */
+    private val loudness = FloatArray(512)
+    private var bars = 0
+    /** Goes after [bars] evenly, so the picture glides instead of jumping. */
+    private var shownBars = 0f
+    private var shownAt = 0L
     private var processingProgress = 0f
     private val processingAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
         duration = 1333L
@@ -101,19 +112,16 @@ class ToolbarView(context: Context) : View(context) {
         }
     }
 
-    /** [status] null = voice typing is off. */
-    fun setVoice(status: String?, level: Float, recording: Boolean) {
-        val changed = status != voiceStatus || recording != voiceRecording
-        if (recording && !voiceRecording) {
-            waveform.fill(0f)
-            waveformHead = 0
+    /** [status] null = voice typing is off. [seconds] is how long you have been recording, if you are. */
+    fun setVoice(status: String?, level: Float = 0f, seconds: Int? = null) {
+        val changed = status != voiceStatus || (seconds != null) != voiceRecording
+        if (!voiceRecording) {
+            bars = 0
+            shownAt = 0L
         }
         voiceStatus = status
-        voiceRecording = recording
-        if (recording) {
-            waveform[waveformHead] = level.coerceIn(0f, 1f)
-            waveformHead = (waveformHead + 1) % waveform.size
-        }
+        voiceSeconds = seconds
+        if (seconds != null) loudness[bars++ % loudness.size] = level.coerceIn(0f, 1f)
         if (changed) {
             cancelSuggestionPress()
             pressed = null
@@ -127,7 +135,7 @@ class ToolbarView(context: Context) : View(context) {
     val voiceOn: Boolean get() = voiceStatus != null
 
     private fun updateProcessingAnimation() {
-        val animate = isAttachedToWindow && voiceOn && !voiceRecording && ValueAnimator.areAnimatorsEnabled()
+        val animate = isAttachedToWindow && (voiceOn || voiceBusy) && !voiceRecording && ValueAnimator.areAnimatorsEnabled()
         if (animate && !processingAnimator.isStarted) processingAnimator.start()
         if (!animate) {
             processingAnimator.cancel()
@@ -184,10 +192,26 @@ class ToolbarView(context: Context) : View(context) {
         sendAccessibilityEvent(AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED)
     }
 
+    private var dictation: String? = null
+    private var dictationFailed = false
+
+    /** The text that waits above the keys, or with [failed] the offer to try again. A tap uses it, and × throws it away. */
+    fun setDictation(label: String?, failed: Boolean = false) {
+        if (label == dictation && failed == dictationFailed) return
+        cancelSuggestionPress()
+        pressed = null
+        dictation = label
+        dictationFailed = failed
+        invalidate()
+        sendAccessibilityEvent(AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED)
+    }
+
     private val toolbarIdle: Boolean get() = active == null && !voiceOn
-    private val showingClipboard: Boolean get() = toolbarIdle && !shortcutsPinned && clipboardSuggestion != null
+    private val showingDictation: Boolean get() = toolbarIdle && !shortcutsPinned && dictation != null
+    private val showingClipboard: Boolean
+        get() = toolbarIdle && !shortcutsPinned && dictation == null && clipboardSuggestion != null
     val showingSuggestions: Boolean
-        get() = toolbarIdle && !shortcutsPinned && (clipboardSuggestion != null || suggestions.any { it.isNotEmpty() })
+        get() = showingDictation || showingClipboard || toolbarIdle && !shortcutsPinned && suggestions.any { it.isNotEmpty() }
     private val showingModeSwitch: Boolean get() = !voiceOn && (showingSuggestions || shortcutsPinned)
 
     fun resetShortcutMode() {
@@ -280,7 +304,8 @@ class ToolbarView(context: Context) : View(context) {
         } else 1f
         val freeWidth = remainingWidth - reserved * fixedScale
         val ordinaryWidth = freeWidth / flexibleCount
-        val menuWidth = if (voiceRecording) ordinaryWidth.coerceAtLeast(dp(48f)).coerceAtMost(freeWidth) else ordinaryWidth
+        // As far from the edge as Stop, so the sound gets all the room between them.
+        val menuWidth = if (voiceRecording) min(dp(54f), freeWidth / 2f) else ordinaryWidth
         val textWidth = freeWidth - if (MENU in items) menuWidth else 0f
         var left = switchWidth
         slots = items.map { shortcut ->
@@ -292,6 +317,7 @@ class ToolbarView(context: Context) : View(context) {
                 else -> ordinaryWidth
             }
             val iconCenterFraction = when (shortcut) {
+                MENU -> if (voiceRecording) 29f / 54f else 0.5f
                 MIC -> 25f / 54f
                 STICKER -> 25f / 46f
                 else -> 0.5f
@@ -318,11 +344,12 @@ class ToolbarView(context: Context) : View(context) {
         for (slot in slots) {
             when (val shortcut = slot.shortcut) {
                 null -> when {
-                    voice != null -> drawVoiceStatus(canvas, voice, slot, cy)
+                    voice != null -> voiceSeconds?.let { drawRecording(canvas, voice, it, slot, cy) } ?: drawVoiceStatus(canvas, voice, slot, cy)
+                    showingDictation -> drawDictation(canvas, slot, cy)
                     showingClipboard -> drawClipboardSuggestion(canvas, clipboardSlot(slot), cy)
                     else -> drawSuggestions(canvas, slot, cy)
                 }
-                MIC -> if (voice != null) drawVoiceMic(canvas, slot, cy) else drawIdleMic(canvas, slot, cy)
+                MIC -> if (voice != null || voiceBusy) drawVoiceMic(canvas, slot, cy) else drawIdleMic(canvas, slot, cy)
                 else -> drawToolIcon(canvas, slot, shortcut, cy)
             }
         }
@@ -339,8 +366,7 @@ class ToolbarView(context: Context) : View(context) {
             paint.color = ThemeRender.withAlpha(t.textColor, 0.15f)
             canvas.drawCircle(cx, cy, radius, paint)
         }
-        val icon = if (voiceRetry) R.drawable.ic_retry else MIC.icon
-        drawIcon(canvas, icon, cx, cy, min(dp(24f), slot.width), t.textColor)
+        drawIcon(canvas, MIC.icon, cx, cy, min(dp(24f), slot.width), t.textColor)
     }
 
     override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
@@ -351,11 +377,7 @@ class ToolbarView(context: Context) : View(context) {
             info.addAction(AccessibilityNodeInfo.AccessibilityAction(R.id.action_switch_toolbar, context.getString(label)))
         }
         if (listener != null && showsVoiceAction()) {
-            val label = when {
-                voiceRecording -> "Stop recording"
-                voiceRetry -> context.getString(R.string.retry_recording)
-                else -> "Start voice recording"
-            }
+            val label = if (voiceRecording) "Stop recording" else "Start voice recording"
             info.addAction(AccessibilityNodeInfo.AccessibilityAction(R.id.action_voice_input, label))
         }
         if (listener != null && voiceRecording) {
@@ -368,6 +390,11 @@ class ToolbarView(context: Context) : View(context) {
         }
         if (listener != null && showingClipboard) {
             info.addAction(AccessibilityNodeInfo.AccessibilityAction(R.id.action_paste_clipboard, context.getString(R.string.paste_clipboard_text)))
+        }
+        if (listener != null && showingDictation) {
+            val use = if (dictationFailed) R.string.retry_dictation else R.string.use_dictation
+            info.addAction(AccessibilityNodeInfo.AccessibilityAction(R.id.action_use_dictation, context.getString(use)))
+            info.addAction(AccessibilityNodeInfo.AccessibilityAction(R.id.action_discard_dictation, context.getString(R.string.discard_dictation)))
         }
     }
 
@@ -388,6 +415,12 @@ class ToolbarView(context: Context) : View(context) {
         if (action == R.id.action_paste_clipboard && showingClipboard) {
             listener?.let {
                 it.onClipboardSuggestion()
+                return true
+            }
+        }
+        if ((action == R.id.action_use_dictation || action == R.id.action_discard_dictation) && showingDictation) {
+            listener?.let {
+                if (action == R.id.action_use_dictation) it.onDictation() else it.onDictationDiscarded()
                 return true
             }
         }
@@ -412,6 +445,41 @@ class ToolbarView(context: Context) : View(context) {
 
     private fun cancelsRecording(shortcut: ToolbarShortcut) = voiceRecording && shortcut == MENU
 
+    /** A picture of the sound from × to Stop, with the word and the time above its ends. */
+    private fun drawRecording(canvas: Canvas, status: String, seconds: Int, slot: Slot, cy: Float) {
+        val left = slot.left + dp(2f)
+        val right = slot.right - dp(6f)
+        text.typeface = Fonts.medium(context)
+        text.textSize = dp(12.5f)
+        text.color = ThemeRender.withAlpha(settings.theme.textColor, 0.85f)
+        val fm = text.fontMetrics
+        val labelY = cy - dp(12f) - (fm.ascent + fm.descent) / 2f
+        val time = "${seconds / 60}:${"${seconds % 60}".padStart(2, '0')}"
+        canvas.drawText(status, left + text.measureText(status) / 2f, labelY, text)
+        canvas.drawText(time, right - text.measureText(time) / 2f, labelY, text)
+
+        val now = SystemClock.uptimeMillis()
+        if (shownAt == 0L || !ValueAnimator.areAnimatorsEnabled()) shownBars = bars.toFloat()
+        else shownBars += (bars - shownBars) * min(1f, (now - shownAt) / 100f)
+        shownAt = now
+        if (bars - shownBars > 0.01f) postInvalidateOnAnimation()
+
+        val y = cy + dp(7.5f)
+        val half = dp(1.25f)
+        val newest = right - half
+        for (bar in bars - 1 downTo bars - loudness.size) {
+            val x = newest - (shownBars - 1 - bar) * dp(4.5f)
+            if (x < left + half) break
+            // It grows while it comes in from the right, and fades on its way to the left.
+            val grown = 1f - max(0f, x - newest) / dp(4.5f)
+            if (grown <= 0f) continue
+            val level = if (bar < 0) 0f else loudness[bar % loudness.size]
+            val height = half + dp(9.75f) * level * grown
+            paint.color = ThemeRender.withAlpha(settings.theme.accentColor, (1f - 0.8f * (right - x) / (right - left)) * grown)
+            canvas.drawRoundRect(x - half, y - height, x + half, y + height, half, half, paint)
+        }
+    }
+
     private fun drawVoiceStatus(canvas: Canvas, status: String, slot: Slot, cy: Float) {
         val cx = width / 2f
         // Keep equal room on both sides of the toolbar center, inside the button slots.
@@ -419,25 +487,11 @@ class ToolbarView(context: Context) : View(context) {
         if (available <= 0f) return
         val t = settings.theme
         text.typeface = Fonts.medium(context)
-        text.textSize = dp(if (voiceRecording) 12f else 15f)
+        text.textSize = dp(15f)
         text.color = ThemeRender.withAlpha(t.textColor, 0.85f)
         val label = TextUtils.ellipsize(status, text, available, TextUtils.TruncateAt.END)
         val fm = text.fontMetrics
-        val labelY = if (voiceRecording) cy - dp(9f) else cy
-        canvas.drawText(label, 0, label.length, cx, labelY - (fm.ascent + fm.descent) / 2f, text)
-        if (!voiceRecording) return
-
-        val step = min(dp(5f), available / waveform.size)
-        val barWidth = min(dp(2.5f), step / 2f)
-        val waveY = cy + dp(9f)
-        for (i in waveform.indices) {
-            val level = waveform[(waveformHead + i) % waveform.size]
-            val halfHeight = dp(1.25f + 7.75f * level)
-            val x = cx + (i - waveform.lastIndex / 2f) * step
-            paint.color = ThemeRender.withAlpha(t.accentColor, 0.34f + 0.66f * i / waveform.lastIndex)
-            canvas.drawRoundRect(x - barWidth / 2f, waveY - halfHeight, x + barWidth / 2f,
-                waveY + halfHeight, barWidth / 2f, barWidth / 2f, paint)
-        }
+        canvas.drawText(label, 0, label.length, cx, cy - (fm.ascent + fm.descent) / 2f, text)
     }
 
     private fun clipboardSlot(slot: Slot): Slot {
@@ -468,6 +522,40 @@ class ToolbarView(context: Context) : View(context) {
         drawIcon(canvas, CLIPBOARD.icon, iconX, cy, iconSize, theme.textColor)
         val fm = text.fontMetrics
         canvas.drawText(label, cx + (iconSize + gap) / 2f, cy - (fm.ascent + fm.descent) / 2f, text)
+    }
+
+    /** Where the × of the waiting text begins. */
+    private fun discardLeft(slot: Slot) = slot.right - min(dp(46f), slot.width / 3f)
+
+    private fun drawDictation(canvas: Canvas, slot: Slot, cy: Float) {
+        val theme = settings.theme
+        val left = slot.left + dp(2f)
+        val right = slot.right - dp(2f)
+        val split = discardLeft(slot)
+        paint.color = ThemeRender.withAlpha(theme.textColor, 0.08f)
+        canvas.drawRoundRect(left, dp(5f), right, height - dp(5f), dp(12f), dp(12f), paint)
+        if (pressedSlot >= 0) {
+            canvas.save()
+            if (pressedSlot == DISCARD) canvas.clipRect(split, 0f, right, height.toFloat())
+            else canvas.clipRect(left, 0f, split, height.toFloat())
+            canvas.drawRoundRect(left, dp(5f), right, height - dp(5f), dp(12f), dp(12f), paint)
+            canvas.restore()
+        }
+        paint.color = ThemeRender.withAlpha(theme.textColor, 0.18f)
+        canvas.drawRect(split - dp(0.5f), cy - dp(9f), split + dp(0.5f), cy + dp(9f), paint)
+        drawIcon(canvas, R.drawable.ic_close, (split + right) / 2f, cy, min(dp(20f), right - split), ThemeRender.withAlpha(theme.textColor, 0.92f))
+
+        val iconSize = dp(20f)
+        val iconLeft = left + dp(8f)
+        val icon = if (dictationFailed) R.drawable.ic_retry else MIC.icon
+        drawIcon(canvas, icon, iconLeft + iconSize / 2f, cy, iconSize, if (dictationFailed) theme.textColor else theme.accentColor)
+        val labelLeft = iconLeft + iconSize + dp(6f)
+        text.typeface = Fonts.medium(context)
+        text.textSize = dp(16.5f)
+        text.color = theme.textColor
+        val label = TextUtils.ellipsize(dictation, text, split - dp(6f) - labelLeft, TextUtils.TruncateAt.END)
+        val fm = text.fontMetrics
+        canvas.drawText(label, 0, label.length, labelLeft + text.measureText(label, 0, label.length) / 2f, cy - (fm.ascent + fm.descent) / 2f, text)
     }
 
     /** Stop while recording, then show progress in the same button slot. */
@@ -642,12 +730,17 @@ class ToolbarView(context: Context) : View(context) {
         return event.x >= 0f && event.x < switchWidth && event.y >= 0f && event.y < height
     }
 
-    private fun hasSlot(i: Int) = if (showingClipboard) i == 0 else suggestions.getOrNull(i)?.isNotEmpty() == true
+    private fun hasSlot(i: Int) = when {
+        showingDictation -> i == 0 || i == DISCARD
+        showingClipboard -> i == 0
+        else -> suggestions.getOrNull(i)?.isNotEmpty() == true
+    }
 
     private fun slotAt(x: Float): Int {
         if (!showingSuggestions) return -1
         updateSlots()
         val slot = textSlot ?: return -1
+        if (showingDictation) return if (x < slot.left || x >= slot.right) -1 else if (x < discardLeft(slot)) 0 else DISCARD
         if (showingClipboard) {
             val clip = clipboardSlot(slot)
             return if (x >= clip.left + dp(2f) && x < clip.right - dp(2f)) 0 else -1
@@ -677,7 +770,7 @@ class ToolbarView(context: Context) : View(context) {
                 if (pressedModeSwitch || pressed != null || hasSlot(pressedSlot)) {
                     feedback.keyDown(null, settings)
                 }
-                if (pressedSlot >= 0 && !showingClipboard) handler.postDelayed(longPressRunnable, 500L)
+                if (pressedSlot >= 0 && !showingDictation && !showingClipboard) handler.postDelayed(longPressRunnable, 500L)
                 invalidate()
             }
             MotionEvent.ACTION_UP -> {
@@ -694,7 +787,11 @@ class ToolbarView(context: Context) : View(context) {
                     if (hitsModeSwitch(event)) switchToolbarMode()
                 } else if (slot >= 0) {
                     if (slotAt(event.x) == slot && hasSlot(slot)) {
-                        if (showingClipboard) listener?.onClipboardSuggestion() else listener?.onSuggestion(slot)
+                        when {
+                            showingDictation -> if (slot == DISCARD) listener?.onDictationDiscarded() else listener?.onDictation()
+                            showingClipboard -> listener?.onClipboardSuggestion()
+                            else -> listener?.onSuggestion(slot)
+                        }
                     }
                 } else {
                     val a = actionAt(event.x)
@@ -712,5 +809,10 @@ class ToolbarView(context: Context) : View(context) {
             }
         }
         return true
+    }
+
+    private companion object {
+        /** The slot of the × next to a text that waits. */
+        const val DISCARD = 1
     }
 }

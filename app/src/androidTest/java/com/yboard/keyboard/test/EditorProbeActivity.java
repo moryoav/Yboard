@@ -9,6 +9,7 @@ import android.widget.TextView;
 
 /** A separate app's editor. No production app changes or personal text are needed. */
 public class EditorProbeActivity extends Activity {
+    private EditText editor;
     @Override public void onCreate(Bundle state) {
         setTheme(android.R.style.Theme_Material_Light_NoActionBar);
         super.onCreate(state);
@@ -20,7 +21,8 @@ public class EditorProbeActivity extends Activity {
         TextView title = new TextView(this);
         title.setText("Yboard input compatibility test");
         column.addView(title);
-        EditText editor = new EditText(this);
+        editor = new EditText(this);
+        editor.setId(getIntent().getIntExtra("viewId", android.view.View.NO_ID));
         editor.setInputType(getIntent().getIntExtra("inputType", 1));
         editor.setImeOptions(getIntent().getIntExtra("imeOptions", 0));
         editor.setHint("Synthetic test text only");
@@ -40,8 +42,22 @@ public class EditorProbeActivity extends Activity {
             return null;
         });
         column.addView(editor, new LinearLayout.LayoutParams(-1, 240));
+        if (getIntent().getBooleanExtra("two", false)) {
+            EditText second = new EditText(this);
+            second.setInputType(editor.getInputType());
+            second.setHint(editor.getHint());
+            column.addView(second, new LinearLayout.LayoutParams(-1, 240));
+        }
         setContentView(column);
         editor.requestFocus();
         editor.postDelayed(() -> getSystemService(InputMethodManager.class).showSoftInput(editor, InputMethodManager.SHOW_IMPLICIT), 500);
+    }
+
+    /** Like a chat after you tap Send. */
+    @Override protected void onNewIntent(android.content.Intent intent) {
+        super.onNewIntent(intent);
+        if (!intent.getBooleanExtra("sent", false)) return;
+        editor.setText("");
+        getSystemService(InputMethodManager.class).restartInput(editor);
     }
 }

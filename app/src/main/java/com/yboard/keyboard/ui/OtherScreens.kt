@@ -221,6 +221,7 @@ fun AboutScreen(onBack: () -> Unit, onDiagnostics: () -> Unit, updateRequest: St
                 "What you type with the keys stays on this phone, except when you use an AI feature. " +
                     "The words Yboard learns from it stay here too. Word predictions and swiping work without the internet.\n\n" +
                     "The AI features use your own OpenAI key. $AI_SENDS\n\n" +
+                    "Yboard deletes a recording once its text is ready. Text that waits above the keys stays on this phone until you use it or throw it away.\n\n" +
                     "Stickers you make stay on this phone. WhatsApp's are read only from the folder you choose. " +
                     "Packs come from signalstickers.org and Signal's servers. They see your internet address and which packs you look at, but none of your text.\n\n" +
                     "A backup file is encrypted with your password and goes only where you save it. Android's own backup, if it is on, " +

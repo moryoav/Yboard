@@ -49,9 +49,9 @@ internal abstract class ImeChecks(protected val instrumentation: Instrumentation
         onMain { details = "text=${text()}; slots=${slots()}; pending=${pendingSwipes()}; status=${com.yboard.keyboard.local.LocalQwen.status.value}" }
         error("Timed out: $label; $details")
     }
-    protected fun launch(value: String, inputType: Int = 131073, options: Int = 0, stickers: Boolean = false): Boolean {
+    protected fun launch(value: String, inputType: Int = 131073, options: Int = 0, stickers: Boolean = false, extras: String = ""): Boolean {
         val encoded = java.util.Base64.getEncoder().encodeToString(value.toByteArray(Charsets.UTF_8))
-        val command = "am start -W -n com.yboard.keyboard.probe/com.yboard.keyboard.test.EditorProbeActivity -f 0x10008000 --es text64 '$encoded' --ei inputType $inputType --ei imeOptions $options --ez stickers $stickers"
+        val command = "am start -W -n com.yboard.keyboard.probe/com.yboard.keyboard.test.EditorProbeActivity -f 0x10008000 --es text64 '$encoded' --ei inputType $inputType --ei imeOptions $options --ez stickers $stickers $extras"
         instrumentation.uiAutomation.executeShellCommand(command).use { fd -> java.io.FileInputStream(fd.fileDescriptor).use { it.readBytes() } }
         SystemClock.sleep(1000)
         var found = false
@@ -69,7 +69,8 @@ internal abstract class ImeChecks(protected val instrumentation: Instrumentation
         // OnePlus routes password fields to its protected system keyboard.
         if (!found && inputType == 129) return false
         check(found) { "IME service was not started by the probe editor" }
-        await("synthetic editor connection") { text() == value }
+        // The keyboard is connected to a new box a moment before it gets ready for it.
+        await("synthetic editor connection") { text() == value && field("editorInfo").get(ime) === ime.currentInputEditorInfo }
         return true
     }
 

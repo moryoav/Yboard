@@ -1074,8 +1074,10 @@ class KeyboardView(context: Context) : View(context) {
 
     fun cancelAllPointers() {
         if (pointers.values.any { it.gesture }) listener?.onSwipeCancel()
+        val deletingWords = pointers.values.any { it.bsSwipe }
         pointers.values.forEach { cancelLongPress(it) }
         pointers.clear()
+        if (deletingWords) listener?.onBackspaceSwipeEnd(false)
         pressedBoxes.clear()
         effects.clear()
         handler.removeCallbacks(repeatRunnable)

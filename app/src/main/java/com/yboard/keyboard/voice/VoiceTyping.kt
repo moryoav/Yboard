@@ -1,215 +1,172 @@
 package com.yboard.keyboard.voice
 
-import android.view.inputmethod.InputConnection
-import com.yboard.keyboard.settings.AiModel
-import okhttp3.Call
-import java.io.IOException
-import java.util.concurrent.atomic.AtomicReference
-
-/** One attempt to record or retry dictation in the current editor. */
+/**
+ * Dictation in the text box that is open. It records, waits for the text and puts it in, also when you type on in the
+ * meantime. Once you leave the box, the text stays in [dictations] instead.
+ */
 internal class VoiceTyping(
-    private val apiKey: String,
-    private val languages: List<String>,
-    private val model: AiModel,
+    private val dictations: Dictations,
     private val host: Host,
-    private val recording: PendingVoiceRecording,
-    private val vocabulary: List<String> = emptyList(),
-    private val namePairs: List<Pair<String, String>> = emptyList(),
-    private val selectionStart: Int = -1,
-    private val selectionEnd: Int = -1,
-    private val services: VoiceServices = VoiceServices(),
+    services: VoiceServices,
 ) : MicStream.Listener {
     interface Host {
-        fun inputConnection(): InputConnection?
-        fun onVoiceUi(status: String?, level: Float, recording: Boolean)
-        fun onPendingRecordingChanged()
+        /** The text in the box, or null when it can't be read or the box is gone. */
+        fun read(): VoiceDraft?
+        fun put(edit: VoiceDraft.Edit, now: VoiceDraft): Boolean
+        /** Runs [action] now, or as soon as a swipe or another gesture that needs the text as it is has ended. */
+        fun whenFree(action: () -> Unit)
+        /** [status] null: the strip is free for suggestions. [seconds] is how long you have been recording, if you are. */
+        fun onVoiceUi(status: String?, level: Float, seconds: Int?)
+        /** The text is in, or there is none, or it stays in [Dictations]. */
+        fun onEnded()
         fun showMessage(text: String)
-        fun onDictated(text: String)
-    }
-
-    private enum class Phase(val status: String) {
-        RECORDING("Recording"),
-        SAVING("Saving…"),
-        TRANSCRIBING("Transcribing…"),
-        REVIEWING("Reviewing…"),
     }
 
     private val main = services.dispatcher
     private val mic by lazy { services.microphone(this) }
-    private val currentCall = AtomicReference<Call?>()
-    private var draft: VoiceDraft? = null
-    @Volatile private var saveRequested = false
-    @Volatile private var phase: Phase? = null
-    val isActive: Boolean get() = phase != null
+
+    /** The box as it was when you started to speak. */
+    var draft = VoiceDraft("", 0, 0)
+        private set
+    /** What this waits for. */
+    var id: Long? = null
+        private set
+    var isRecording = false
+        private set
+    private var levels = 0
+    private var stopped = false
+    private var typing = false
+    private var over = false
+
+    /** Whether the strip shows what is going on. That ends when you type. */
+    val showsStatus: Boolean get() = !typing && !over
 
     fun start() {
-        if (isActive || recording.isSaving) return
-        val snapshot = host.inputConnection()?.let { VoiceDraft.read(it, selectionStart, selectionEnd) }
-        if (snapshot == null) {
-            host.showMessage("Yboard couldn't read the draft in this field.")
-            host.onVoiceUi(null, 0f, false)
-            return
+        if (!readBox()) return
+        isRecording = true
+        show()
+        mic.start()
+    }
+
+    /** Writes the recording [id] again, for this box. */
+    fun write(id: Long) {
+        if (!readBox()) return
+        this.id = id
+        dictations.write(id, draft)
+    }
+
+    private fun readBox(): Boolean {
+        val now = host.read()
+        if (now != null) draft = now
+        else {
+            host.showMessage("Yboard couldn't read the text in this box.")
+            end()
         }
-        draft = snapshot
-        if (recording.isPending) {
-            transcribe(snapshot)
-        } else {
-            show(Phase.RECORDING)
-            mic.start()
-        }
+        return now != null
     }
 
     fun stop() {
-        if (phase != Phase.RECORDING) return
-        recording.isSaving = true
-        saveRequested = true
-        show(Phase.SAVING)
-        mic.stop()
+        stopped = true
+        endRecording()
     }
 
-    /** Stop editing this field. A recording already being saved can still finish saving. */
-    fun end() {
-        val previous = phase ?: return
-        phase = null
-        draft = null
-        if (previous == Phase.RECORDING) mic.stop()
-        currentCall.getAndSet(null)?.cancel()
-        services.worker.shutdownNow()
-        host.onVoiceUi(null, 0f, false)
+    fun cancel() {
+        if (!isRecording) return
+        isRecording = false
+        mic.stop()
+        end()
     }
+
+    /** What you said until now still counts. */
+    fun onTyping() {
+        endRecording()
+        if (!showsStatus) return
+        typing = true
+        show()
+    }
+
+    fun onKeyboardClosed() = endRecording()
 
     fun onSelectionChanged(start: Int, end: Int) {
-        val snapshot = draft ?: return
-        if (start < 0 || end < 0) return
-        if (minOf(start, end) != snapshot.start || maxOf(start, end) != snapshot.end) end()
+        if (!isRecording || start < 0 || end < 0) return
+        if (minOf(start, end) == draft.start && maxOf(start, end) == draft.end) return
+        // The answer to a key from right before the recording can come late, so look where the cursor is now.
+        val now = host.read()
+        if (now == null || now.start != draft.start || now.end != draft.end) endRecording()
     }
 
-    override fun onLevel(level: Float) {
-        if (phase != Phase.RECORDING) return
-        main.post {
-            if (phase == Phase.RECORDING) host.onVoiceUi(Phase.RECORDING.status, level, true)
-        }
+    /** You went to another box. The text is not for that one. */
+    fun leave() {
+        endRecording()
+        over = true
+        host.onVoiceUi(null, 0f, null)
     }
 
-    override fun onRecordingError(message: String) {
-        main.post {
-            if (saveRequested) {
-                saveRequested = false
-                finishSaving(message)
-            } else if (phase == Phase.RECORDING) {
-                fail(message)
+    private fun endRecording() {
+        if (!isRecording) return
+        isRecording = false
+        id = dictations.begin(draft)
+        mic.stop()
+        show()
+    }
+
+    override fun onLevel(level: Float) = main.post {
+        levels++
+        if (isRecording) show(level)
+    }
+
+    override fun onRecordingComplete(wav: ByteArray, message: String?) = main.post {
+        endRecording()
+        val id = id
+        when {
+            id == null -> Unit // cancelled
+            // You touched the microphone by accident and went on typing.
+            !stopped && message == null && Wav.seconds(wav, OpenAi.SAMPLE_RATE) < 1 -> dictations.drop(id)
+            else -> {
+                if (message != null && !over) host.showMessage(message)
+                dictations.recorded(id, wav)
             }
         }
     }
 
-    override fun onRecordingComplete(wav: ByteArray) {
-        if (!saveRequested) return
-        saveRequested = false
-        val error = try {
-            recording.save(wav)
-            null
-        } catch (_: IOException) {
-            "Couldn't save the recording on this device."
-        }
-        main.post { finishSaving(error) }
+    override fun onRecordingError(message: String) = main.post {
+        val id = id
+        if (id == null && !isRecording) return@post // cancelled
+        if (!over && (isRecording || stopped)) host.showMessage(message)
+        isRecording = false
+        if (id != null) dictations.drop(id) else end()
     }
 
-    private fun finishSaving(error: String?) {
-        recording.isSaving = false
-        host.onPendingRecordingChanged()
-        if (error != null) {
-            host.showMessage(error)
-            end()
-        } else if (phase == Phase.SAVING) {
-            transcribe(checkNotNull(draft))
-        }
-    }
-
-    private fun transcribe(snapshot: VoiceDraft) {
-        show(Phase.TRANSCRIBING)
-        services.worker.execute { process(snapshot) }
-    }
-
-    private fun process(snapshot: VoiceDraft) {
-        val wav = try {
-            recording.read()
-        } catch (_: IOException) {
-            main.post { fail("Couldn't read the saved recording.") }
-            return
-        }
-        try {
-            val transcript = services.transcribe(apiKey, wav, languages, snapshot.before, vocabulary, namePairs, ::track)
-            if (!isActive) return
-            if (transcript.isBlank()) {
-                main.post {
-                    if (isActive) {
-                        host.showMessage("No speech was heard.")
-                        complete()
-                    }
-                }
-                return
-            }
-            main.post { if (isActive) show(Phase.REVIEWING) }
-            val revised = services.review(apiKey, snapshot, transcript, model, ::track)
-            main.post { applyReview(snapshot, revised) }
-        } catch (error: Exception) {
-            main.post { fail(OpenAi.friendly(error)) }
-        }
-    }
-
-    private fun track(call: Call) {
-        currentCall.set(call)
-        if (!isActive) call.cancel()
-    }
-
-    private fun applyReview(snapshot: VoiceDraft, revised: String) {
-        if (!isActive) return
-        val connection = host.inputConnection()
-        if (connection == null || VoiceDraft.read(connection, snapshot.start, snapshot.end) != snapshot) {
-            fail("The draft changed before dictation was ready.")
-            return
-        }
-        val change = snapshot.changeTo(revised)
-        if (change == null) {
-            complete()
-            return
-        }
-        draft = null
-        connection.beginBatchEdit()
-        val applied = try {
-            val committed = connection.setSelection(change.start, change.end) && connection.commitText(change.insert, 1)
-            if (!committed) connection.setSelection(snapshot.start, snapshot.end)
-            else if (snapshot.end == snapshot.text.length) connection.setSelection(revised.length, revised.length)
-            committed
-        } finally {
-            connection.endBatchEdit()
-        }
-        if (!applied) {
-            fail("This field couldn't apply the revised draft.")
-            return
-        }
-        host.onDictated(change.insert)
-        complete()
-    }
-
-    private fun complete() {
-        try {
-            recording.remove()
-        } catch (_: IOException) {
-            host.showMessage("Couldn't remove the saved recording.")
-        } finally {
-            end()
-        }
-    }
-
-    private fun show(value: Phase) {
-        phase = value
-        host.onVoiceUi(value.status, 0f, value == Phase.RECORDING)
-    }
-
-    private fun fail(message: String) {
-        if (!isActive) return
-        host.showMessage(message)
+    /** Something happened with the recording [id]. */
+    fun update(message: String? = null) {
+        val id = id ?: return
+        if (dictations.stage(id) != null) return show()
+        if (dictations[id]?.revised != null) return host.whenFree(::putIn)
+        if (message != null) host.showMessage(message)
         end()
+    }
+
+    private fun putIn() {
+        if (over) return
+        val dictation = id?.let { dictations[it] }
+        val now = host.read()
+        if (dictation?.revised != null && now != null) {
+            val edit = dictation.draft.editFor(dictation.revised, now)
+            if (edit != null && host.put(edit, now)) dictations.remove(dictation.id)
+        }
+        end()
+    }
+
+    /** Also for a keyboard that has just opened again. */
+    fun show(level: Float = 0f) {
+        if (over) return
+        if (isRecording) host.onVoiceUi("Recording", level, levels * MicStream.LEVEL_MS / 1000)
+        else host.onVoiceUi(id?.let(dictations::stage)?.status.takeUnless { typing }, 0f, null)
+    }
+
+    private fun end() {
+        if (over) return
+        over = true
+        host.onEnded()
     }
 }

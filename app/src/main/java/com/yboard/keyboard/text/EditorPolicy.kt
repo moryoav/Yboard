@@ -23,6 +23,14 @@ object EditorPolicy {
 
     fun email(inputType: Int): Boolean = webEmail(inputType) || isText(inputType, InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS)
 
+    /**
+     * The view with [fieldId] is one text box of the app. Others can hold many, such as a web page, and Android doesn't
+     * say when you go from one of those to the next. Browsers don't pass on a [hint].
+     */
+    fun ownView(fieldId: Int, inputType: Int, hint: CharSequence?): Boolean =
+        fieldId > 0xFFFFFF && // from the app's layout
+            !hint.isNullOrBlank() && !isText(inputType, InputType.TYPE_TEXT_VARIATION_WEB_EDIT_TEXT)
+
     /** Email and web addresses: you can swipe here, but nothing is predicted or learned. */
     fun address(inputType: Int): Boolean = email(inputType) || isText(inputType, InputType.TYPE_TEXT_VARIATION_URI)
 

@@ -2,12 +2,16 @@
 <resources>
     <string name="app_name">Yboard</string>
     <item name="action_paste_clipboard" type="id" />
+    <item name="action_use_dictation" type="id" />
+    <item name="action_discard_dictation" type="id" />
     <item name="action_voice_input" type="id" />
     <item name="action_cancel_recording" type="id" />
     <item name="action_switch_toolbar" type="id" />
     <string name="paste_clipboard_text">Paste clipboard text</string>
     <string name="cancel_recording">Cancel recording</string>
-    <string name="retry_recording">Retry recording</string>
+    <string name="use_dictation">Put in dictated text</string>
+    <string name="retry_dictation">Try dictation again</string>
+    <string name="discard_dictation">Throw away dictation</string>
     <string name="show_shortcuts">Show shortcuts</string>
     <string name="show_suggestions">Show suggestions</string>
 </resources>

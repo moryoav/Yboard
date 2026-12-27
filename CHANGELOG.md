@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.41.0
+
+- Voice typing now finishes in the background. After Stop you can type on, lower the keyboard, leave the app or turn the screen off.
+- As long as you stay in the same text box, the text still goes in by itself, where the cursor was. If you left the box, the text waits above the keys the next time the keyboard opens: a tap puts it in, and × throws it away. Spoken corrections work in both cases.
+- Typing or closing the keyboard while you speak now counts as Stop, so nothing you said is lost.
+- Without internet, a recording is kept, and Yboard writes it down by itself once you are online again.
+- The microphone stays free while an earlier recording waits.
+- The picture of your voice is now nearly three times as wide. It moves smoothly, and the time you have been speaking shows next to it.
+- Fixed swiping left on backspace, which could get stuck when the keyboard closed in the middle of it.
+
 ## 1.40.0
 
 - Added a sticker screen with a tab for recently used stickers, the ones you made, WhatsApp's and each pack. A tap sends a sticker, and the screen stays open for the next one. Hold a sticker to see it large, or to delete it.

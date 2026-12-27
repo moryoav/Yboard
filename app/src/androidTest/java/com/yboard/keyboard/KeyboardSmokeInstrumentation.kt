@@ -90,12 +90,8 @@ class KeyboardSmokeInstrumentation : Instrumentation() {
             } else if (mode == "image_models") {
                 val key = ApiKeyStore.get(targetContext) ?: error("No saved API key")
                 result.putString("result", OpenAi.models(key).filter { it.startsWith("gpt-image") }.joinToString())
-            } else if (mode == "voice_regression") {
-                var passed = 0
-                var failure: Throwable? = null
-                runOnMainSync { try { passed = VoiceRegression.run(targetContext) } catch (e: Throwable) { failure = e } }
-                failure?.let { throw it }
-                result.putString("result", "$passed voice controller regression scenarios passed; no cloud calls")
+            } else if (mode == "dictation") {
+                result.putString("result", DictationChecks(this).run(args.getString("part").orEmpty()))
             } else if (mode == "usage_storage") {
                 val fixture = java.io.File(targetContext.cacheDir, "usage-accounting-smoke").apply { mkdirs() }
                 val wrapped = object : android.content.ContextWrapper(targetContext) {

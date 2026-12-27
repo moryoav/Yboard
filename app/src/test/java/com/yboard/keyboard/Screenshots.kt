@@ -24,6 +24,7 @@ import com.yboard.keyboard.keyboard.Layouts
 import com.yboard.keyboard.keyboard.Mode
 import com.yboard.keyboard.keyboard.ShiftState
 import com.yboard.keyboard.keyboard.ThemesPanel
+import com.yboard.keyboard.keyboard.ToolbarView
 import com.yboard.keyboard.local.QwenModel
 import com.yboard.keyboard.settings.ToolbarShortcut
 import com.yboard.keyboard.settings.KeyStyle
@@ -35,6 +36,7 @@ import com.yboard.keyboard.ui.HomeScreen
 import com.yboard.keyboard.ui.LayoutScreen
 import com.yboard.keyboard.ui.ThemesScreen
 import com.yboard.keyboard.ui.theme.YboardTheme
+import com.yboard.keyboard.voice.MicStream
 import org.junit.Rule
 import org.junit.Test
 
@@ -280,19 +282,25 @@ class KeyboardShots {
     @Test fun emerald() = paparazzi.snapshot(board(YboardSettings(theme = ThemePresets.emerald)))
     @Test fun cherry() = paparazzi.snapshot(board(YboardSettings(theme = ThemePresets.cherry)))
     @Test fun gold() = paparazzi.snapshot(board(YboardSettings(theme = ThemePresets.gold)))
-    @Test fun voiceRecording() {
-        val frame = board(YboardSettings(theme = ThemePresets.dark)) as FrameLayout
-        val toolbar = (frame.getChildAt(0) as KeyboardRootView).toolbar
-        val levels = listOf(0f, 0.12f, 0.26f, 0.15f, 0.5f, 0.72f, 1f, 0.6f, 0.25f, 0.22f, 0.08f,
-            0.54f, 0.81f, 0.66f, 0.39f, 0.15f, 0.33f, 0.62f, 0.42f, 0.18f, 0.06f)
-        levels.forEach { toolbar.setVoice("Recording", it, true) }
+
+    private fun strip(s: YboardSettings, show: (ToolbarView) -> Unit) {
+        val frame = board(s) as FrameLayout
+        show((frame.getChildAt(0) as KeyboardRootView).toolbar)
         paparazzi.snapshot(frame)
     }
-    @Test fun voiceProcessing() {
-        val frame = board(YboardSettings(theme = ThemePresets.dark)) as FrameLayout
-        (frame.getChildAt(0) as KeyboardRootView).toolbar.setVoice("Reviewing…", 0f, false)
-        paparazzi.snapshot(frame)
+    @Test fun voiceRecording() = strip(YboardSettings(theme = ThemePresets.dark)) { toolbar ->
+        speech(120).forEachIndexed { i, level -> toolbar.setVoice("Recording", level, i * MicStream.LEVEL_MS / 1000) }
     }
+    @Test fun voiceProcessing() = strip(YboardSettings(theme = ThemePresets.dark)) { it.setVoice("Reviewing…") }
+    @Test fun voiceWhileTyping() = strip(YboardSettings(theme = ThemePresets.dark)) {
+        it.voiceBusy = true
+        it.setSuggestions(listOf("see", "seen", "sea"), 0)
+    }
+    @Test fun dictationWaiting() = strip(YboardSettings(theme = ThemePresets.light, language = "he")) {
+        it.setDictation("נתראה מחר בשמונה, אני מביא את העוגה ואת השתייה")
+    }
+    @Test fun dictationToRetry() = strip(YboardSettings(theme = ThemePresets.dark)) { it.setDictation("Try dictation again", failed = true) }
+
     @Test fun hebrewLight() = paparazzi.snapshot(board(YboardSettings(theme = ThemePresets.light, language = "he"), enter = EnterType.NEXT))
     @Test fun symbols() = paparazzi.snapshot(board(YboardSettings(theme = ThemePresets.ocean), mode = Mode.SYMBOLS))
     @Test fun symbols2Hebrew() = paparazzi.snapshot(board(YboardSettings(theme = ThemePresets.sunset, language = "he"), mode = Mode.SYMBOLS2))
@@ -319,4 +327,19 @@ class KeyboardShots {
     @Test fun editPanel() = paparazzi.snapshot(board(YboardSettings(theme = ThemePresets.light)) { r ->
         GridPadView.editPanel(r.context).apply { toggled = setOf(GridPadView.SELECT) } to ToolbarShortcut.EDIT
     })
+}
+
+/** Syllables, words and pauses, as loud as the microphone hears them. */
+private fun speech(count: Int): List<Float> {
+    val random = kotlin.random.Random(7)
+    val levels = mutableListOf<Double>()
+    while (levels.size < count) {
+        repeat(random.nextInt(2, 6)) {
+            val length = random.nextInt(2, 5)
+            val peak = random.nextDouble(0.03, 0.14)
+            repeat(length) { levels += peak * (0.35 + 0.65 * kotlin.math.sin(Math.PI * (it + 0.6) / (length + 0.2))) * random.nextDouble(0.75, 1.1) }
+        }
+        repeat(random.nextInt(1, 7)) { levels += random.nextDouble(0.0015, 0.0035) }
+    }
+    return levels.take(count).map(MicStream::loudness)
 }

@@ -5,13 +5,16 @@ import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
 import java.io.ByteArrayOutputStream
+import kotlin.math.pow
 import kotlin.math.sqrt
 
 /** Captures one complete WAV on its own thread. Listener calls come from that thread. */
 class MicStream(private val listener: Listener) : VoiceRecorder {
     interface Listener {
+        /** How loud the last [LEVEL_MS] were, from 0 to 1. */
         fun onLevel(level: Float)
-        fun onRecordingComplete(wav: ByteArray)
+        /** [message] says why it ended by itself. */
+        fun onRecordingComplete(wav: ByteArray, message: String? = null)
         fun onRecordingError(message: String)
     }
 
@@ -58,21 +61,21 @@ class MicStream(private val listener: Listener) : VoiceRecorder {
         val raw = ShortArray(rate * factor / 50)
         val frame = ByteArray(raw.size * 2 / factor)
         val audio = ByteArrayOutputStream()
-        var error: String? = null
+        var message: String? = null
         try {
             recorder.startRecording()
-            var levelTick = 0
+            var energy = 0.0
+            var measured = 0
             while (running) {
                 val read = recorder.read(raw, 0, raw.size)
                 check(read >= 0) { "Microphone read failed" }
                 val samples = read / factor
                 if (samples == 0) continue
                 if (audio.size() + samples * 2 > MAX_PCM_BYTES) {
-                    error = "This recording is too long to upload."
+                    message = "A recording can last 8:40 minutes, so this one ended here."
                     break
                 }
 
-                var energy = 0.0
                 for (i in 0 until samples) {
                     val sample = if (factor == 2) (raw[i * 2].toInt() + raw[i * 2 + 1]) / 2 else raw[i].toInt()
                     frame[i * 2] = sample.toByte()
@@ -80,27 +83,30 @@ class MicStream(private val listener: Listener) : VoiceRecorder {
                     energy += sample.toDouble() * sample
                 }
                 audio.write(frame, 0, samples * 2)
-                if (levelTick++ % 2 == 0) {
-                    val rms = sqrt(energy / samples) / Short.MAX_VALUE
-                    listener.onLevel((rms * 6).toFloat().coerceIn(0f, 1f))
+                measured += samples
+                if (measured >= rate * LEVEL_MS / 1000) {
+                    listener.onLevel(loudness(sqrt(energy / measured) / Short.MAX_VALUE))
+                    energy = 0.0
+                    measured = 0
                 }
             }
         } catch (_: Exception) {
-            error = "The microphone stopped working."
+            message = "The microphone stopped working."
         } finally {
             running = false
             runCatching { recorder.stop() }
             recorder.release()
         }
 
-        when {
-            error != null -> listener.onRecordingError(error)
-            audio.size() == 0 -> listener.onRecordingError("No audio was recorded.")
-            else -> listener.onRecordingComplete(Wav.encode(audio.toByteArray(), rate))
-        }
+        if (audio.size() == 0) listener.onRecordingError(message ?: "No audio was recorded.")
+        else listener.onRecordingComplete(Wav.encode(audio.toByteArray(), rate), message)
     }
 
-    private companion object {
-        const val MAX_PCM_BYTES = 25_000_000 - Wav.HEADER_BYTES
+    companion object {
+        private const val MAX_PCM_BYTES = 25_000_000 - Wav.HEADER_BYTES
+        const val LEVEL_MS = 60
+
+        /** Raises a quiet voice a little, so that it shows next to a loud one. */
+        internal fun loudness(rms: Double): Float = (rms * 6).pow(0.75).toFloat().coerceIn(0f, 1f)
     }
 }

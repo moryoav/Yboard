@@ -7,7 +7,6 @@ import com.yboard.keyboard.settings.AiModel
 import com.yboard.keyboard.settings.Prefs
 import com.yboard.keyboard.usage.TokenUsage
 import com.yboard.keyboard.usage.UsageStore
-import okhttp3.Call
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
@@ -98,10 +97,12 @@ object OpenAi {
 
     /** Keep short text features responsive. */
     private val aiHttp: OkHttpClient by lazy { http.newBuilder().callTimeout(20, TimeUnit.SECONDS).build() }
-    private val recordingHttp: OkHttpClient by lazy {
-        http.newBuilder().callTimeout(90, TimeUnit.SECONDS).readTimeout(90, TimeUnit.SECONDS)
-            .writeTimeout(60, TimeUnit.SECONDS).build()
-    }
+    /**
+     * A long recording takes minutes to send over a slow connection. The answer takes longer too, the more [seconds] of
+     * speech there are to write. One that stands still ends sooner.
+     */
+    private fun recordingHttp(seconds: Int): OkHttpClient = http.newBuilder().callTimeout(5, TimeUnit.MINUTES)
+        .readTimeout(90L + seconds / 3, TimeUnit.SECONDS).writeTimeout(60, TimeUnit.SECONDS).build()
 
     /** Available IDs from this account. Choosing an ID never silently changes another feature. */
     fun models(key: String): List<String> {
@@ -157,7 +158,7 @@ object OpenAi {
 
     fun transcribeFile(
         key: String, wav: ByteArray, languages: List<String>, context: String, vocabulary: List<String> = emptyList(),
-        pairs: List<Pair<String, String>> = emptyList(), onCall: (Call) -> Unit = {},
+        pairs: List<Pair<String, String>> = emptyList(),
     ): String {
         val model = FILE_MODEL
         val body = MultipartBody.Builder().setType(MultipartBody.FORM)
@@ -172,10 +173,9 @@ object OpenAi {
             .header("Authorization", "Bearer $key")
             .post(body.build())
             .build()
-        val call = recordingHttp.newCall(req)
-        onCall(call)
         val started = SystemClock.elapsedRealtime()
-        call.execute().use { response ->
+        val seconds = Wav.seconds(wav, SAMPLE_RATE)
+        recordingHttp(seconds.toInt()).newCall(req).execute().use { response ->
             val text = response.body?.string()
             val ms = SystemClock.elapsedRealtime() - started
             if (!response.isSuccessful) {
@@ -184,7 +184,6 @@ object OpenAi {
             }
             Log.i(TAG, "transcribe -> OK in ${ms}ms")
             val result = JSONObject(text ?: "{}")
-            val seconds = (wav.size - Wav.HEADER_BYTES).coerceAtLeast(0) / (SAMPLE_RATE * 2.0)
             UsageStore.record(AiFeature.FILE, model, TokenUsage.parse(result.optJSONObject("usage"), seconds))
             return result.getString("text").trim()
         }
@@ -278,9 +277,10 @@ object OpenAi {
             .toString()
     }
 
-    fun reviewDraft(key: String, draft: VoiceDraft, transcript: String, model: AiModel, onCall: (Call) -> Unit): String {
+    fun reviewDraft(key: String, draft: VoiceDraft, transcript: String, model: AiModel): String {
         val request = reviewRequestJson(model.model, draft, transcript, model.reasoning, model.serviceTier)
-        val answer = textFeature(AiFeature.REVIEW, key, model, request, recordingHttp, onCall)
+        // It writes the whole text, and people say about 15 characters in a second.
+        val answer = textFeature(AiFeature.REVIEW, key, model, request, recordingHttp((draft.text.length + transcript.length) / 15))
         return JSONObject(answer).opt("draft") as? String ?: throw ApiError(0, "Invalid revised draft")
     }
 
@@ -401,11 +401,10 @@ object OpenAi {
     }
 
     private fun textFeature(
-        feature: AiFeature, key: String, choice: AiModel, json: String,
-        client: OkHttpClient = aiHttp, onCall: (Call) -> Unit = {},
+        feature: AiFeature, key: String, choice: AiModel, json: String, client: OkHttpClient = aiHttp,
     ): String {
         try {
-            return responsesCall(feature, key, choice.model, choice.reasoning, json, client, onCall)
+            return responsesCall(feature, key, choice.model, choice.reasoning, json, client)
         } catch (e: Exception) {
             if (e is ApiError) AiStatus.report(feature, "${choice.model}: ${friendly(e)}")
             else AiStatus.report(feature, "${choice.model}: request interrupted or timed out")
@@ -415,19 +414,16 @@ object OpenAi {
 
     /** One /v1/responses call; returns the model's text. */
     private fun responsesCall(
-        feature: AiFeature, key: String, model: String, effort: String?, json: String,
-        client: OkHttpClient = aiHttp, onCall: (Call) -> Unit = {},
+        feature: AiFeature, key: String, model: String, effort: String?, json: String, client: OkHttpClient,
     ): String {
         val req = Request.Builder().url("$API/responses")
             .header("Authorization", "Bearer $key")
             .post(json.toRequestBody("application/json".toMediaType()))
             .build()
         val t0 = SystemClock.elapsedRealtime()
-        val call = client.newCall(req)
-        onCall(call)
         var recorded = false
-        var possiblyBilled = !call.isCanceled()
-        try { call.execute().use { r ->
+        var possiblyBilled = true
+        try { client.newCall(req).execute().use { r ->
             val text = r.body?.string()
             val ms = SystemClock.elapsedRealtime() - t0
             if (!r.isSuccessful) {

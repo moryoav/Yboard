@@ -66,7 +66,7 @@ fun VoiceScreen(settings: YboardSettings, onKey: () -> Unit, onBack: () -> Unit)
                         Text(if (microphone.silent) "Open settings" else "Allow microphone")
                     }
                 }
-                HintText(if (microphone.silent) MICROPHONE_SILENT else "Yboard records between the Start and Stop taps.")
+                HintText(if (microphone.silent) MICROPHONE_SILENT else "Yboard listens after you tap the microphone, until you tap Stop or close the keyboard.")
             }
         }
 
@@ -80,8 +80,10 @@ fun VoiceScreen(settings: YboardSettings, onKey: () -> Unit, onBack: () -> Unit)
 
         Section("How to use it", searchable = true) {
             Text(
-                "Tap the mic on the keyboard to record. Tap Stop to transcribe the recording and revise the draft. " +
-                    "Typing a key, moving the cursor, or closing the keyboard cancels voice typing.",
+                "Tap the mic on the keyboard, speak, and tap Stop. Typing or closing the keyboard counts as Stop too. " +
+                    "Tap × to throw the recording away.\n\n" +
+                    "While you stay in the same text box, the text goes in by itself. If you leave it, the text waits above the keys " +
+                    "until you tap it. Without internet, Yboard keeps the recording and tries again once you're online.",
                 style = MaterialTheme.typography.bodyMedium,
                 modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 12.dp),
             )

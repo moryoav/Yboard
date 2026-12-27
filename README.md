@@ -58,11 +58,12 @@ A clean, customizable Android keyboard for English and Hebrew, styled after Gboa
 
 ## AI voice typing (OpenAI, your own key)
 - Add your OpenAI API key under **OpenAI**. Allow the microphone and choose the languages you speak under **Voice typing**. The key is encrypted with Android Keystore and excluded from Android's own backups and clipboard history. A `.yboard` backup includes it, encrypted with your password.
-- Tap the keyboard microphone to record. The waveform follows the audio level. Tap the Stop button to submit the recording to `gpt-transcribe` and see the processing animation.
+- Tap the keyboard microphone to record. The bars follow your voice, next to the time you have been speaking. Stop sends the recording to `gpt-transcribe`; typing and closing the keyboard count as Stop too. × throws the recording away.
 - The review model receives the full transcript and active draft. It applies spoken edits and inserts dictation at the cursor or selection. For example, “It costs five thousand dollars. Change dollars to euros.” becomes “It costs 5000 euros.”
 - Change the review model, reasoning and Fast mode in **Voice typing → Dictation review**. The default is `gpt-6-luna` with High reasoning, without Fast mode.
 - My words go to OpenAI with each recording, so that names come out right. With a key saved, Yboard also sends them to find their spelling in the other language. Learned words are never sent.
-- Typing a key, moving the cursor, or closing the keyboard cancels voice typing. Send the finished draft using the app's Send button.
+- The rest happens in the background. While you stay in the same text box, the text goes in where the cursor was, also when you type on or lower the keyboard. If you left the box, the text waits above the keys: a tap puts it in, and × throws it away.
+- A recording stays on the phone until its text is ready. Without a connection, Yboard sends it again once there is one.
 
 ## Code map
 - `ime/YboardIME.kt` — the keyboard service (typing, shift, enter, panels)

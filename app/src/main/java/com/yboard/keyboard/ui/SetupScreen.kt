@@ -382,7 +382,7 @@ internal fun SetupStepPage(
                 SetupStep.KEYBOARD -> "Android opens its list of keyboards. Tap the switch next to Yboard, then come back here."
                 SetupStep.SWITCH -> "Choose Yboard in the list Android shows. Your other keyboards stay on the phone, so you can switch back at any time."
                 SetupStep.GEMMA -> "Gemma is a small language model from Google. It works out which word you swiped and suggests the next one. It runs on your phone, so it works offline and your text stays with you."
-                SetupStep.MICROPHONE -> "With voice typing you talk and Yboard writes. It listens after you tap the microphone, until you tap Stop."
+                SetupStep.MICROPHONE -> "With voice typing you talk and Yboard writes. It listens after you tap the microphone, until you tap Stop or close the keyboard."
                 SetupStep.NOTIFICATIONS -> "Yboard isn't in the Play Store, so it tells you itself when a new version is out. Downloads show their progress there too."
                 SetupStep.UPDATES -> "Yboard can install its own updates once you allow it. Turn on “Allow from this source”, then come back here. You still confirm every update."
             })

@@ -31,7 +31,7 @@ import kotlinx.coroutines.withContext
 import java.text.DecimalFormat
 
 /** What voice typing and the other AI features send. One text for all pages, so that none of them is out of date. */
-internal const val VOICE_SENDS = "When you tap Stop, voice typing sends the recording, My words and the text of the field to OpenAI."
+internal const val VOICE_SENDS = "When a recording ends, voice typing sends it to OpenAI with My words and the text of the field. If you tap × instead, nothing is sent."
 internal const val AI_SENDS = "$VOICE_SENDS New sticker sends the text it is made from, and emoji sprinkle sends your message. " +
     "With a key saved, Yboard also sends My words to OpenAI to find their spelling in the other language."
 

@@ -1,6 +1,7 @@
 package com.yboard.keyboard.ime
 
 import android.Manifest
+import android.app.KeyguardManager
 import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.pm.PackageManager
@@ -26,7 +27,6 @@ import android.view.inputmethod.InputConnection
 import com.yboard.keyboard.text.EmojiText
 import com.yboard.keyboard.text.EditorPolicy
 import com.yboard.keyboard.text.EmailHelper
-import com.yboard.keyboard.settings.AiFeature
 import com.yboard.keyboard.text.MyWords
 import android.view.inputmethod.InlineSuggestion
 import android.view.inputmethod.InlineSuggestionsRequest
@@ -35,6 +35,7 @@ import androidx.annotation.RequiresApi
 import android.widget.Toast
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
+import com.yboard.keyboard.R
 import com.yboard.keyboard.YboardApp
 import com.yboard.keyboard.keyboard.ClipboardPanel
 import com.yboard.keyboard.keyboard.EmojiPanel
@@ -75,8 +76,12 @@ import com.yboard.keyboard.text.WordLearning
 import com.yboard.keyboard.text.WordReplacement
 import com.yboard.keyboard.ui.MainActivity
 import com.yboard.keyboard.voice.ApiKeyStore
+import com.yboard.keyboard.voice.Dictation
+import com.yboard.keyboard.voice.DictationService
 import com.yboard.keyboard.voice.OpenAi
+import com.yboard.keyboard.voice.VoiceDraft
 import com.yboard.keyboard.voice.VoiceTyping
+import com.yboard.keyboard.voice.put
 import com.yboard.keyboard.stickers.StickerShare
 import com.yboard.keyboard.keyboard.TypeBar
 import java.io.File
@@ -169,34 +174,20 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
     private var typeBar: TypeBar? = null
     private lateinit var stickers: StickerScreens
 
-    // Voice recording and review for the current editor.
+    // Voice typing in the open box, and the texts that wait above the keys for another one.
     private var voice: VoiceTyping? = null
-    private val pendingVoiceRecording get() = (application as YboardApp).pendingVoiceRecording
-    private val voiceHost = object : VoiceTyping.Host {
-        override fun inputConnection() = currentInputConnection?.let { traceConnection(it, "voice") }
-        override fun onVoiceUi(status: String?, level: Float, recording: Boolean) {
-            root?.apply {
-                // Keep the display awake while the final transcript is being processed too.
-                keepScreenOn = status != null
-                toolbar.setVoice(status, level, recording)
-            }
-            if (status == null) {
-                voice = null
-                onPendingRecordingChanged()
-                updateSuggestions()
-            }
-        }
-        override fun onPendingRecordingChanged() {
-            root?.toolbar?.setVoiceRetry(pendingVoiceRecording.isPending)
-        }
-        override fun showMessage(text: String) = tell(text)
-        override fun onDictated(text: String) {
-            learnAccepted(text, null)
-        }
-    }
+    private var voiceBox: EditorInfo? = null
+    private val dictations get() = (application as YboardApp).dictations
+    private var offeredDictation: Dictation? = null
+    private var dictationOfferedAt = 0L
+    /** From opening the keyboard until you type. */
+    private var offersDictation = false
+    private var lastTypedAt = 0L
+    private var lastDeletedAt = 0L
 
     private val settingsListener: (YboardSettings) -> Unit = { s -> onSettingsChanged(s) }
     private val expireClipboardOffer = Runnable { dismissClipboardOffer() }
+    private val offerDictationLater = Runnable { offerDictation() }
     private val clipListener = ClipboardManager.OnPrimaryClipChangedListener {
         if (isInputViewShown) currentInputEditorInfo?.let(::offerClipboardText)
         captureClip()
@@ -214,6 +205,7 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
         clips.addAll(Prefs.clips())
         clipboard = getSystemService(ClipboardManager::class.java)
         clipboard?.addPrimaryClipChangedListener(clipListener)
+        dictations.listener = ::onDictationChanged
         LocalQwen.init(this)
         QwenModel.addListener(modelListener)
         settings.enabledLanguages.forEach { ensureDictionary(it) }
@@ -228,7 +220,9 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
     override fun onDestroy() {
         dismissClipboardOffer()
         stickers.destroy()
-        endVoice()
+        leaveVoice()
+        finishDictation()
+        dictations.listener = null
         stopTrace()
         cancelAiPredictions()
         if (Build.VERSION.SDK_INT >= 31) {
@@ -249,7 +243,8 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
         r.toolbar.listener = this
         root = r
         r.apply(settings)
-        voiceHost.onPendingRecordingChanged()
+        voice?.show()
+        showDictations()
         updateGesture()
         refreshLayout()
         setupWindow()
@@ -324,20 +319,23 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
         root?.let { ViewCompat.requestApplyInsets(it) }
     }
 
+    override fun onStartInput(info: EditorInfo, restarting: Boolean) {
+        super.onStartInput(info, restarting)
+        if (!restarting || !isVoiceBox(info)) leaveVoice()
+    }
+
     override fun onStartInputView(info: EditorInfo, restarting: Boolean) {
         super.onStartInputView(info, restarting)
         val sameApp = info.packageName == editorInfo?.packageName
         val continuingEditor = restarting && predictionFieldActive && sameApp && info.fieldId == editorInfo?.fieldId
         if (!continuingEditor) wordLearning.clear()
-        if (!continuingEditor || !canOfferClipboard(info)) dismissClipboardOffer()
+        if (!continuingEditor || !canOffer(info)) dismissClipboardOffer()
         cancelAiPredictions()
         LocalQwen.clearContext()
         qwenResult = null
         qwenInput = null
         predictionFieldActive = false
         failedInput = null
-        endVoice()
-        voiceHost.onPendingRecordingChanged()
         stopTrace()
         sprinkle = null
         sprinkleRound++
@@ -381,16 +379,22 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
         updateAutoShift()
         updateSuggestions()
         if (!continuingEditor) offerClipboardText(info)
+        voice?.show()
+        if (!continuingEditor) offersDictation = true
+        showDictations()
         stickers.onKeyboardOpened()
     }
 
     override fun onFinishInputView(finishingInput: Boolean) {
         dismissClipboardOffer()
+        offersDictation = false
+        main.removeCallbacks(offerDictationLater)
         suggestionSpace = null
         predictionFieldActive = false
         clearReplacementSession()
         LocalQwen.clearContext()
-        endVoice()
+        voice?.onKeyboardClosed()
+        finishDictation()
         cancelAiPredictions()
         qwenResult = null
         qwenInput = null
@@ -409,7 +413,8 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
         predictionFieldActive = false
         clearReplacementSession()
         LocalQwen.clearContext()
-        endVoice()
+        leaveVoice()
+        finishDictation()
         stopTrace()
         super.onFinishInput()
         cancelAiPredictions()
@@ -432,7 +437,7 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
 
     /** [offered]: Android sent a real suggestion, not only a pinned symbol. */
     private fun canShowInlineAutofill(offered: Boolean = false): Boolean = settings.autofillChips &&
-        voice?.isActive != true && currentInputEditorInfo?.let {
+        !voiceInStrip && currentInputEditorInfo?.let {
             EditorPolicy.inlineAutofill(it.inputType, it.imeOptions, offered)
         } == true
 
@@ -721,7 +726,7 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
         }
     }
 
-    private fun typingContextActive() = predictionFieldActive && voice?.isActive != true &&
+    private fun typingContextActive() = predictionFieldActive && !voiceInStrip &&
         typeBar == null && mode != Mode.NUMBER && mode != Mode.PHONE
 
     private fun localAllowed() = suggestionsAllowed && learningAllowed && selStart == selEnd && typingContextActive()
@@ -931,7 +936,7 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
         if (swipePending) return
         val started = SystemClock.elapsedRealtime()
         try {
-            if (suggestionsAllowed && settings.suggestions && voice?.isActive != true && typeBar == null && selStart == selEnd)
+            if (suggestionsAllowed && settings.suggestions && !voiceInStrip && typeBar == null && selStart == selEnd)
                 suggestionText = currentInputConnection?.getTextBeforeCursor(SentenceContext.READ_LIMIT, 0)?.toString()
             updateSuggestionsNow()
         } finally {
@@ -941,7 +946,7 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
     }
 
     private fun updateSuggestionsNow() {
-        if (voice?.isActive == true || sprinkleNote()) { cancelAiPredictions(); return }
+        if (voiceInStrip || sprinkleNote()) { cancelAiPredictions(); return }
         if (emailField && typeBar == null && selStart == selEnd) { cancelAiPredictions(); showEmailChips(); return }
         if (!localAllowed()) { cancelAiPredictions(); clearStrip(); return }
         val insideWord = cursorInsideWord()
@@ -1076,7 +1081,7 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
         if (event.isPrintingKey || keyCode == KeyEvent.KEYCODE_DEL || keyCode == KeyEvent.KEYCODE_ENTER) {
-            dismissClipboardOffer()
+            dismissOffers()
             typingTrace()?.event("hardware_key") {
                 put("key", KeyEvent.keyCodeToString(keyCode))
                 put("unicode", event.unicodeChar)
@@ -1096,7 +1101,7 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
         dismissWordReplacement()
         stripBefore = null
         if (swipePending) cancelAiPredictions()
-        endVoice()
+        voice?.onTyping()
         if (typeBar?.let { typeInto(it, key) } == true) return
         if (key.type != KeyType.BACKSPACE) lastAutoCorrect = null
         when (key.type) {
@@ -1118,14 +1123,14 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
             put("ownBox", typeBar != null)
         }
         dismissWordReplacement()
-        endVoice()
+        voice?.onTyping()
         cancelAiPredictions()
         typeBar?.let { it.type(text); return }
         commitTextKey(text)
     }
 
     private fun commitTextKey(text: String) {
-        dismissClipboardOffer()
+        dismissOffers()
         lastAutoCorrect = null
         val ic = traceConnection(currentInputConnection ?: return, "typing")
         val prependSpace = text.firstOrNull()?.isLetterOrDigit() == true && swipeWordBeforeCursor() &&
@@ -1159,7 +1164,7 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
     }
 
     private fun handleSpace() {
-        dismissClipboardOffer()
+        dismissOffers()
         suggestionSpace = null
         val ic = traceConnection(currentInputConnection ?: return, "space")
         val now = SystemClock.uptimeMillis()
@@ -1182,7 +1187,8 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
     }
 
     private fun handleBackspace() {
-        dismissClipboardOffer()
+        dismissOffers()
+        lastDeletedAt = SystemClock.uptimeMillis()
         suggestionSpace = null
         val ic = traceConnection(currentInputConnection ?: return, "backspace")
         val target = learningTarget(ic)
@@ -1231,7 +1237,7 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
     }
 
     private fun handleEnter() {
-        dismissClipboardOffer()
+        dismissOffers()
         suggestionSpace = null
         val ic = traceConnection(currentInputConnection ?: return, "enter")
         val info = editorInfo
@@ -1281,7 +1287,7 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
 
     override fun onCursorMove(steps: Int) {
         suggestionSpace = null
-        endVoice()
+        voice?.onTyping()
         cancelAiPredictions()
         qwenResult = null
         qwenInput = null
@@ -1307,7 +1313,7 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
 
     override fun onSwipeStart() {
         typingTrace()?.event("glide_started")
-        dismissClipboardOffer()
+        dismissOffers()
         preparedSwipe = null
         dismissWordReplacement()
         if (swipePending || !glideAllowed() || !QwenModel.selectedState.ready) return
@@ -1326,7 +1332,7 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
     override fun onSwipe(path: List<Pt>, keyCenters: Map<Char, Pt>, keyWidth: Float) {
         val preparation = preparedSwipe
         preparedSwipe = null
-        endVoice()
+        voice?.onTyping()
         val trace = typingTrace()
         val traceId = trace?.nextId()
         trace?.event("glide_path") {
@@ -1692,9 +1698,9 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
     // ------------------------------------------------ backspace word-swipe
 
     override fun onBackspaceSwipe(words: Int) {
-        dismissClipboardOffer()
+        dismissOffers()
         suggestionSpace = null
-        endVoice()
+        voice?.onTyping()
         if (swipePending) cancelAiPredictions()
         val ic = traceConnection(currentInputConnection ?: return, "swipe_delete")
         if (bsOrigin < 0) {
@@ -1740,12 +1746,12 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
             put("replacing", replacement?.span?.word ?: lastSwipe?.word ?: currentWord)
         }
         if (modelNote) { if (modelNoteAction) openApp(MainActivity.OPEN_GEMMA); return }
-        endVoice()
         sprinkle?.let { sp ->
             if (index == 1 && sp.newText != null) undoSprinkle()
             return
         }
         val word = slotWords.getOrNull(index)?.takeIf { it.isNotEmpty() } ?: return
+        dismissOffers()
         replacement?.let { target ->
             replaceWord(target, word, traceId)
             return
@@ -1903,7 +1909,7 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
             toggleVoice()
             return
         }
-        endVoice()
+        voice?.onTyping()
         if (r.toolbar.active == action) {
             r.closePanel()
             return
@@ -2109,11 +2115,149 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
 
     // ------------------------------------------------------- AI voice typing
 
-    override fun onCancelRecording() = endVoice()
+    private val voiceInStrip: Boolean get() = voice?.showsStatus == true
 
-    private fun endVoice() {
-        voice?.end()
+    private val voiceHost = object : VoiceTyping.Host {
+        override fun read() = currentInputConnection?.let { VoiceDraft.read(it, selStart, selEnd) }
+        override fun put(edit: VoiceDraft.Edit, now: VoiceDraft) = putDictation(edit, now)
+        override fun whenFree(action: () -> Unit) {
+            // New words at the cursor would be the next ones you delete.
+            val deleting = bsOrigin >= 0 || SystemClock.uptimeMillis() - lastDeletedAt < DELETING_PAUSE_MS
+            if (isInputViewShown && (deleting || busyWithStrip)) main.postDelayed({ whenFree(action) }, 50) else action()
+        }
+        override fun onVoiceUi(status: String?, level: Float, seconds: Int?) {
+            root?.apply {
+                // Keep the display awake while you wait for the text too.
+                keepScreenOn = status != null
+                toolbar.setVoice(status, level, seconds)
+                toolbar.voiceBusy = dictations.working.value
+            }
+        }
+        override fun onEnded() {
+            val waits = dictations.waiting.any { it.id == voice?.id }
+            voice = null
+            voiceBox = null
+            onVoiceUi(null, 0f, null)
+            if (waits) offerDictation() else showDictations()
+            updateSuggestions()
+        }
+        override fun showMessage(text: String) = tell(text)
+    }
+
+    override fun onCancelRecording() {
+        voice?.cancel()
+    }
+
+    private fun leaveVoice() {
+        voice?.leave()
         voice = null
+        voiceBox = null
+    }
+
+    /**
+     * Whether [info] is still the box you dictated in, when the app starts it again. On a web page this can also be the
+     * next box, which looks the same. Only the text in it can tell them apart.
+     */
+    private fun isVoiceBox(info: EditorInfo): Boolean {
+        val box = voiceBox ?: return false
+        if (info.packageName != box.packageName || info.fieldId != box.fieldId ||
+            info.hintText?.toString() != box.hintText?.toString()) return false
+        if (EditorPolicy.ownView(info.fieldId, info.inputType, info.hintText)) return true
+        val text = voice?.draft?.text
+        return !text.isNullOrBlank() && info.inputType == box.inputType &&
+            currentInputConnection?.let { VoiceDraft.read(it, info.initialSelStart, info.initialSelEnd) }?.text == text
+    }
+
+    /** The keyboard closes: what you said still becomes text. */
+    private fun finishDictation() {
+        if (dictations.working.value) DictationService.start(this)
+    }
+
+    private fun onDictationChanged(id: Long, message: String?) {
+        root?.toolbar?.voiceBusy = dictations.working.value
+        when {
+            id == voice?.id -> voice?.update(message)
+            id == offeredDictation?.id -> showDictations()
+            dictations.waiting.any { it.id == id } -> offerDictation()
+        }
+    }
+
+    private val busyWithStrip get() = swipePending || root?.toolbar?.suggestionTouchActive == true
+
+    /** Shows what waits, but not in place of the suggestions while you type. */
+    private fun offerDictation() {
+        main.removeCallbacks(offerDictationLater)
+        if (!isInputViewShown) return
+        val wait = lastTypedAt + TYPING_PAUSE_MS - SystemClock.uptimeMillis()
+        if (wait > 0 || busyWithStrip) {
+            main.postDelayed(offerDictationLater, wait.coerceAtLeast(100))
+        } else {
+            offersDictation = true
+            showDictations()
+        }
+    }
+
+    private fun showDictations() {
+        val toolbar = root?.toolbar ?: return
+        toolbar.voiceBusy = dictations.working.value
+        val info = currentInputEditorInfo
+        val dictation = if (offersDictation && info != null && canOffer(info) &&
+            getSystemService(KeyguardManager::class.java)?.isDeviceLocked != true
+        ) dictations.waiting.firstOrNull { it.id != voice?.id } else null
+        if (dictation?.id != offeredDictation?.id) dictationOfferedAt = SystemClock.uptimeMillis()
+        offeredDictation = dictation
+        // An empty box gets a corrected text as a whole, so show that and not only what you said.
+        val text = if (dictation?.revised == null) null
+            else dictation.words ?: if (voiceHost.read()?.text?.isEmpty() == true) dictation.revised else dictation.transcript
+        toolbar.setDictation(if (dictation == null) null else text?.let(::previewOf) ?: getString(R.string.retry_dictation), failed = text == null)
+    }
+
+    /** The one that a tap is meant for. Not one that took its place just now, such as after a double tap. */
+    private fun tappedDictation() = offeredDictation?.takeIf { SystemClock.uptimeMillis() - dictationOfferedAt > 300 }
+
+    override fun onDictation() {
+        val dictation = tappedDictation() ?: return
+        dismissClipboardOffer()
+        val now = voiceHost.read()
+        val words = dictation.words
+        val done = if (now == null && words != null) {
+            // Some boxes don't show their text, but they take more of it.
+            currentInputConnection?.let { traceConnection(it, "voice").commitText(words, 1) } == true
+        } else {
+            val edit = now?.let(dictation::editIn) ?: return startVoice { it.write(dictation.id) }
+            putDictation(edit, now)
+        }
+        if (!done) {
+            tell("This box didn't take the text.")
+            return
+        }
+        dictations.remove(dictation.id)
+        lastSpaceTime = 0
+        cancelAiPredictions()
+        showDictations()
+        updateAutoShift()
+        updateSuggestions()
+    }
+
+    override fun onDictationDiscarded() {
+        dictations.remove((tappedDictation() ?: return).id)
+        showDictations()
+    }
+
+    private fun putDictation(edit: VoiceDraft.Edit, now: VoiceDraft): Boolean {
+        val connection = traceConnection(currentInputConnection ?: return false, "voice")
+        if (!connection.put(edit, now)) return false
+        val change = edit.change
+        // A box that is full or only takes numbers says yes too, but leaves the words out.
+        if (change.insert.isNotEmpty() && voiceHost.read()?.text == now.text) return false
+        // What you typed after it has moved.
+        suggestionSpace = suggestionSpace?.let { it.copy(cursor = change.move(it.cursor)) }
+        lastSwipe = lastSwipe?.let { it.copy(cursor = it.cursor?.let(change::move)) }
+        recentSwipes.replaceAll { it.copy(offset = it.offset?.let(change::move)) }
+        wordLearning.edited(change.start, now.text.substring(0, change.start), now.text.substring(change.start, change.end),
+            now.text.substring(change.end), change.insert, manual = false)
+        learnAccepted(now.wordsAfter(change), null)
+        return true
     }
 
     private fun isPasswordField(info: EditorInfo?): Boolean {
@@ -2129,44 +2273,35 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
     }
 
     private fun toggleVoice() {
-        suggestionSpace = null
         voice?.let {
-            if (it.isActive) { it.stop(); return }
+            if (it.isRecording) it.stop() else tell("Yboard is still writing down what you said.")
+            return
         }
         if (isPasswordField(editorInfo)) {
             tell("Voice typing is off in password fields")
             return
         }
-        if (pendingVoiceRecording.isSaving) {
-            tell("Still saving the recording.")
-            return
-        }
-        val key = ApiKeyStore.get(this)
-        if (key == null) {
-            openApp(MainActivity.OPEN_OPENAI, "Add your OpenAI key here to use voice typing")
-            return
-        }
-        if (!pendingVoiceRecording.isPending &&
-            checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED && ApiKeyStore.get(this) != null) {
             openApp(MainActivity.OPEN_VOICE, "Allow the microphone here to use voice typing")
             return
         }
+        startVoice { it.start() }
+    }
+
+    private fun startVoice(action: (VoiceTyping) -> Unit) {
+        if (ApiKeyStore.get(this) == null) {
+            openApp(MainActivity.OPEN_OPENAI, "Add your OpenAI key here to use voice typing")
+            return
+        }
+        leaveVoice()
         closeScreens()
         clearStrip()
         clearAutofill()
-        val session = VoiceTyping(
-            apiKey = key,
-            languages = settings.voiceLanguageList,
-            model = settings.aiModels[AiFeature.REVIEW],
-            host = voiceHost,
-            recording = pendingVoiceRecording,
-            vocabulary = settings.myWords,
-            namePairs = settings.myWordPairs,
-            selectionStart = selStart,
-            selectionEnd = selEnd,
-        )
+        suggestionSpace = null
+        val session = VoiceTyping(dictations, voiceHost, (application as YboardApp).voiceServices)
         voice = session
-        session.start()
+        voiceBox = currentInputEditorInfo
+        action(session)
     }
 
     private fun commitEmoji(e: String, source: String) {
@@ -2319,23 +2454,37 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
     }
 
     private fun offerClipboardText(info: EditorInfo) {
-        val timestamp = if (canOfferClipboard(info)) clipboard?.primaryClipDescription?.timestamp else null
+        val timestamp = if (canOffer(info)) clipboard?.primaryClipDescription?.timestamp else null
         if (timestamp == offeredClipTimestamp) return
         dismissClipboardOffer()
         if (timestamp == null) return
         val text = freshClipboardText(timestamp) ?: return
-        val trimmed = text.trim()
-        val preview = trimmed.take(CLIPBOARD_PREVIEW_LIMIT).trimEnd(Char::isHighSurrogate)
-            .replace(CLIPBOARD_PREVIEW_WHITESPACE, " ").trimEnd()
-        val label = if (trimmed.length > CLIPBOARD_PREVIEW_LIMIT) "$preview…" else preview
+        val label = previewOf(text)
         offeredClipTimestamp = timestamp
         root?.toolbar?.setClipboardSuggestion(label)
         typingTrace()?.event("clipboard_suggestion_shown") { put("preview", label) }
         main.postDelayed(expireClipboardOffer, clipboardOfferTimeLeft(timestamp).coerceAtLeast(0L))
     }
 
-    private fun canOfferClipboard(info: EditorInfo): Boolean =
+    /** Whether a text can wait above the keys for this box. */
+    private fun canOffer(info: EditorInfo): Boolean =
         settings.toolbar && info.inputType != InputType.TYPE_NULL && !isPasswordField(info)
+
+    /** The beginning of [text] on one line. */
+    private fun previewOf(text: String): String {
+        val trimmed = text.trim()
+        val preview = trimmed.take(PREVIEW_LIMIT).trimEnd(Char::isHighSurrogate).replace(PREVIEW_WHITESPACE, " ").trimEnd()
+        return if (trimmed.length > PREVIEW_LIMIT) "$preview…" else preview
+    }
+
+    /** You type, so what waits above the keys makes room for suggestions until you open the keyboard again. */
+    private fun dismissOffers() {
+        lastTypedAt = SystemClock.uptimeMillis()
+        dismissClipboardOffer()
+        if (!offersDictation) return
+        offersDictation = false
+        showDictations()
+    }
 
     private fun clipboardOfferTimeLeft(timestamp: Long): Long {
         val age = System.currentTimeMillis() - timestamp
@@ -2401,8 +2550,11 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
 
     companion object {
         private const val CLIPBOARD_OFFER_DURATION_MS = 120_000L
-        private const val CLIPBOARD_PREVIEW_LIMIT = 160
-        private val CLIPBOARD_PREVIEW_WHITESPACE = Regex("[\\s\\p{Z}]+")
+        private const val PREVIEW_LIMIT = 160
+        private val PREVIEW_WHITESPACE = Regex("[\\s\\p{Z}]+")
+        /** As long without a key as this, and a text that got ready can take the place of the suggestions. */
+        private const val TYPING_PAUSE_MS = 2_000L
+        private const val DELETING_PAUSE_MS = 1_000L
 
         /** Typing one of these right after a word finishes the word (and may autocorrect it). */
         private val LEARNED_TOKEN = Regex("[\\p{L}\\p{M}'’׳״]+")
