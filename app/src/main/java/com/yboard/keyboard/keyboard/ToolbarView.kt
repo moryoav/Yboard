@@ -285,8 +285,8 @@ class ToolbarView(context: Context) : View(context) {
         }
 
         val items = if (voiceOn) buildList {
-            // The left slot becomes Cancel even if the Settings shortcut is hidden.
-            if (voiceRecording || MENU in shortcuts) add(MENU)
+            // The left slot is Cancel, also if the Settings shortcut is hidden.
+            if (voiceRecording) add(MENU)
             add(null)
             add(MIC)
         } else buildList {

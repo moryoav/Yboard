@@ -253,6 +253,7 @@ internal class DictationChecks(instrumentation: Instrumentation) : ImeChecks(ins
         speak()
         stop()
         await("the first step") { status() == "Transcribing…" }
+        touchCancel() // Nothing is there any more, so nothing opens.
         type("Bye")
         await("suggestions while the text is written") {
             draft() == "$SENTENCE" + "Bye" && status() == null && root().toolbar.voiceBusy && root().toolbar.showingSuggestions

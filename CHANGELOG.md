@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.41.1
+
+- Removed the settings button next to "Transcribing…". Nothing opens by accident there any more.
+
 ## 1.41.0
 
 - Voice typing now finishes in the background. After Stop you can type on, lower the keyboard, leave the app or turn the screen off.
