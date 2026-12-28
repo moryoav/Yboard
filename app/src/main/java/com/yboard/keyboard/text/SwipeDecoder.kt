@@ -7,7 +7,10 @@ import kotlin.math.sqrt
 data class Pt(val x: Float, val y: Float)
 
 /** A dictionary word with frequency 1..255 (higher = more common). */
-data class WordFreq(val word: String, val freq: Int)
+data class WordFreq(val word: String, val freq: Int) {
+    /** Like LCR or ADP, but not PC or UK. The English list is full of them, and to a swipe they look like ordinary words. */
+    val isRareAbbreviation: Boolean get() = freq < 110 && word.length > 1 && word.all { it.isUpperCase() }
+}
 
 /**
  * Gesture ("swipe" / "glide") typing decoder, SHARK2-style.
@@ -528,8 +531,8 @@ class SwipeDecoder(
     }
 
     /**
-     * Fills [out] with up to [MAX_END_KEYS] keys within [END_RADIUS] of (x, y), nearest first.
-     * Falls back to the nearest two keys if none is that close. Returns the count.
+     * Fills [out] with up to [MAX_END_KEYS] keys within [END_RADIUS] of (x, y), nearest first,
+     * but always with the nearest [MIN_END_KEYS]. Returns the count.
      */
     private fun nearestKeys(x: Float, y: Float, xs: FloatArray, ys: FloatArray, out: IntArray): Int {
         val k = keyCount
@@ -539,15 +542,9 @@ class SwipeDecoder(
             val dy = ys[i] - y
             d[i] = sqrt(dx * dx + dy * dy)
         }
-        val order = (0 until k).sortedBy { d[it] }
-        if (d[order[0]] > END_RADIUS) {
-            val count = minOf(FALLBACK_END_KEYS, k, out.size)
-            for (i in 0 until count) out[i] = order[i]
-            return count
-        }
         var count = 0
-        for (idx in order) {
-            if (count == out.size || d[idx] > END_RADIUS) break
+        for (idx in (0 until k).sortedBy { d[it] }) {
+            if (count == out.size || (count >= MIN_END_KEYS && d[idx] > END_RADIUS)) break
             out[count++] = idx
         }
         return count
@@ -558,13 +555,13 @@ class SwipeDecoder(
         const val SAMPLES = 64
 
         /** Max distance (key widths) from the first/last touch to a start/end key. */
-        const val END_RADIUS = 1.1f
+        const val END_RADIUS = 1.35f
 
         /** Max number of start (or end) keys considered. */
-        const val MAX_END_KEYS = 4
+        const val MAX_END_KEYS = 6
 
-        /** If no key is within [END_RADIUS], this many nearest keys are used instead. */
-        const val FALLBACK_END_KEYS = 2
+        /** This many nearest keys are used even if they are not within [END_RADIUS]. */
+        const val MIN_END_KEYS = 2
 
         /** A letter "was passed" if the path comes within this many key widths of its centre. */
         const val PASS_RADIUS = 1.2f

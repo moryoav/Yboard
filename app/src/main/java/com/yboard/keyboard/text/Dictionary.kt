@@ -23,6 +23,9 @@ class Dictionary private constructor(
     fun freqOf(norm: String): Int = index[norm]?.let { freqs[it] } ?: 0
     fun spelling(norm: String): String? = index[norm]?.let { spellings[it] }
 
+    /** Swiping offers this word without having learned it. */
+    fun isOrdinary(norm: String): Boolean = index[norm]?.let { !WordFreq(spellings[it], freqs[it]).isRareAbbreviation } == true
+
     /** All words starting with [c] (normalized), most common first. */
     fun startingWith(c: Char): List<WordFreq> = byFirst[c] ?: emptyList()
 

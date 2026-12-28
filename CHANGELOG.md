@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.42.0
+
+- Made swiping less strict about where your finger starts and lifts. It can miss the first and last letter by about a quarter of a key more.
+- Rare abbreviations such as LCR and ADP no longer take the place of ordinary words when you swipe. Common ones like PC and UK still work, and any other works once you have typed it or added it to My words.
+- When Yboard has learned 3,000 words in a language, it now first forgets ordinary words you rarely use, because its built-in list still knows them. Your own words, such as names and slang, stay longer.
+
 ## 1.41.1
 
 - Removed the settings button next to "Transcribing…". Nothing opens by accident there any more.

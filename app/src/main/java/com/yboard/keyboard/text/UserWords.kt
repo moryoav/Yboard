@@ -30,6 +30,9 @@ class UserWords private constructor(
     private var savePending = false
     internal val next by lazy { NextWords(nextSp?.getString(language, null)) }
 
+    /** The built-in words of this language, once they are loaded. */
+    internal var dictionary: Dictionary? = null
+
     init { load() }
 
     private fun load() {
@@ -132,10 +135,14 @@ class UserWords private constructor(
     fun knownStartingWith(c: Char): List<WordFreq> =
         known { it.firstOrNull() == c }.sortedByDescending { it.freq }
 
-    /** Dictionary words also gain a personal prior. Any word you wrote once can be swiped. */
+    /**
+     * Dictionary words also gain a personal prior. Any word you wrote once can be swiped,
+     * and rare abbreviations from the dictionary only then.
+     */
     fun swipeCandidates(base: List<WordFreq>, c: Char, personalized: Boolean): List<WordFreq> {
-        if (!personalized) return base
-        val combined = base.associateBy { Dictionary.normalize(it.word) }.toMutableMap()
+        val listed = base.filterNot { it.isRareAbbreviation && count(Dictionary.normalize(it.word)) == 0 }
+        if (!personalized) return listed
+        val combined = listed.associateBy { Dictionary.normalize(it.word) }.toMutableMap()
         known(uses = 1) { it.firstOrNull() == c }.sortedByDescending { it.freq }.forEach { wf -> combined.putIfAbsent(Dictionary.normalize(wf.word), wf) }
         return combined.values.map { wf ->
             val uses = count(Dictionary.normalize(wf.word))
@@ -157,8 +164,14 @@ class UserWords private constructor(
         return out.values.toList()
     }
 
+    /**
+     * Makes room by forgetting the words you use least. The dictionary still knows an ordinary word,
+     * so it goes before your own ones, unless you use it often.
+     */
     private fun trim() {
-        val drop = words.entries.sortedBy { it.value.count }.take(words.size - MAX_WORDS + 200)
+        val drop = words.entries.sortedBy { (norm, entry) ->
+            entry.count + if (dictionary?.isOrdinary(norm) == true) 0 else OWN_WORD_COUNT
+        }.take(words.size - MAX_WORDS + 200)
         drop.forEach { words.remove(it.key) }
     }
 
@@ -184,6 +197,8 @@ class UserWords private constructor(
         /** Your own words rank like a word you've used a dozen times. */
         private const val MINE_COUNT = 12
         private const val MAX_WORDS = 3000
+        /** When the memory is full, a word of your own counts as if you had used it this many times more. */
+        private const val OWN_WORD_COUNT = 4
         private const val WORDS_FILE = "yboard_words"
         private const val NEXT_FILE = "yboard_next"
         private val cache = HashMap<String, UserWords>()

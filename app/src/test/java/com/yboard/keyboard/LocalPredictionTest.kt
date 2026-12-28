@@ -144,6 +144,32 @@ class LocalPredictionTest {
         assertTrue(user.knownWithPrefix("ker").isEmpty())
     }
 
+    @Test fun aFullMemoryForgetsOrdinaryWordsBeforeYourOwn() {
+        val letters = 'a'..'z'
+        val ordinary = letters.flatMap { a -> letters.flatMap { b -> letters.map { c -> "$a$b$c" } } }.take(3200)
+        // A rare abbreviation can be swiped only as long as it is remembered.
+        val own = ordinary.take(300).map { "z$it" } + "LCR"
+        val often = ordinary.take(150)
+        val dictionary = Dictionary.fromLines("en", (ordinary.map { "$it\t120" } + "LCR\t80").asSequence())
+        for (known in listOf(dictionary, null)) {
+            val user = UserWords.inMemory("en")
+            user.dictionary = known
+            repeat(8) { often.forEach { user.learn(it) } }
+            (own + ordinary.drop(150)).forEach { user.learn(it) }
+            assertTrue(user.learnedWords().size in 2800..3000)
+            assertTrue(often.all { user.count(it) == 8 })
+            // Until the word list is loaded, only how often you use a word counts.
+            assertEquals(known != null, own.all { user.count(it.lowercase()) == 1 })
+        }
+        // Your own words don't push out what you use all the time.
+        val user = UserWords.inMemory("en")
+        user.dictionary = dictionary
+        repeat(8) { user.learn("abc") }
+        ordinary.forEach { user.learn("x$it") }
+        assertEquals(8, user.count("abc"))
+        assertTrue(user.learnedWords().size in 2800..3000)
+    }
+
     /** Learns a message the way the keyboard does, word by word. */
     private fun UserWords.write(message: String, times: Int = 1) = repeat(times) {
         Regex("[\\p{L}'’]+").findAll(message).forEach { learn(it.value, before = message.substring(0, it.range.first)) }

@@ -38,10 +38,12 @@ After about twenty uses of the previous word, your history weighs as much as the
 The strip leaves out words that only repeat another one, such as `tomorrow-`, and the
 dictionary fills the remaining places from three typed letters.
 
-The same habits help rank swipes, and any word you wrote once can be swiped. Explicitly
-choosing a suggestion counts more than keeping an automatic glide guess. When you edit a recently
-learned word in the same field, Yboard takes back that occurrence, including what it
-followed, and learns the corrected spelling when you finish the edit.
+The same habits help rank swipes, and any word you wrote once can be swiped. The English
+dictionary also holds about 1,700 rare abbreviations such as LCR and ADP. To a swipe they look
+like ordinary words, so they can be swiped only once you used them or added them to My words.
+Explicitly choosing a suggestion counts more than keeping an automatic glide guess. When you
+edit a recently learned word in the same field, Yboard takes back that occurrence, including
+what it followed, and learns the corrected spelling when you finish the edit.
 
 Yboard also learns how your finger moves. For every letter it keeps the average distance
 between the middle of the key and the point your finger reaches in swipes you kept, and
@@ -57,6 +59,9 @@ backup holds both, and brings the finger averages back only on the same phone mo
 follows other words. Password, email, web address and private-learning fields are never
 learned from. Email boxes still use your own words to read swipes, because names are often
 among them.
+
+When there is no room for a new word, Yboard forgets the ones you use least. Ordinary words
+go first, because the dictionary still knows them, unless you use them often.
 
 ## Context and latency
 
@@ -87,12 +92,14 @@ from a fixed list of everyday words (`assets/emoji/words.tsv`), not from the mod
 While you are typing the word, the emoji takes the place of the third suggestion.
 
 Swipe geometry and the existing lexicon supply up to 24 plausible matches without
-frequency scores. The model evaluates their conditional word probabilities against the
-sentence in a shared-context batch. The final score is the logarithm of that probability,
-mixed with your own habits, minus five times the path distance. Geometry allows one rounded turn and still checks that the
-path passes the keys in order. The model resolves linguistic
-ambiguities. A gesture starts preparing the context before the finger lifts.
-Ranking reuses that preparation when the editor target and model still match.
+frequency scores. The swipe may miss the middle of the first and last key by up to 1.35 key
+widths, and up to four words that miss by a little more are added. The model evaluates their
+conditional word probabilities against the sentence in a shared-context batch. The final
+score is the logarithm of that probability, mixed with your own habits, minus five times the
+path distance. Geometry allows one rounded turn and still checks that the path passes the
+keys in order. The model resolves linguistic ambiguities. A gesture starts preparing the
+context before the finger lifts. Ranking reuses that preparation when the editor target and
+model still match.
 
 Tapping inside an earlier word in an editable draft opens replacement suggestions
 automatically. The replacements stay available when the caret moves from inside the

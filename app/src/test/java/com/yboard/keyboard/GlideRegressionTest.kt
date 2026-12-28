@@ -32,7 +32,7 @@ class GlideRegressionTest {
     @Test fun aSwipeThatCurlsAwayAtLiftStillOffersYou() {
         val dict = File("src/main/assets/dict/en.tsv").useLines { Dictionary.fromLines("en", it) }
         val centers = Suggester.keyPositions("en").mapValues { (_, p) -> Pt(p.first * 100, p.second * 140) }
-        val release = centers.getValue('u').let { Pt(it.x - 135f, it.y) }
+        val release = centers.getValue('u').let { Pt(it.x - 145f, it.y) }
         val path = "you".map(centers::getValue) + release
         val decoder = SwipeDecoder(dict::startingWith)
         val regular = decoder.decodeScored(path, centers, 100f)
@@ -47,14 +47,52 @@ class GlideRegressionTest {
 
     @Test fun nearMissOnTheFirstLetterKeepsSplitInTheShortlist() {
         val centers = Suggester.keyPositions("en").mapValues { (_, p) -> Pt(p.first * 100, p.second * 140) }
-        val touch = centers.getValue('s').let { Pt(it.x - 124f, it.y) }
-        val path = listOf(touch) + "split".map(centers::getValue)
         val decoder = SwipeDecoder { key -> if (key == 's') listOf(WordFreq("split", 140)) else emptyList() }
-        val regular = decoder.decodeScored(path, centers, 100f)
-        val expanded = decoder.decodeForGlide(path, centers, 100f)
-        assertEquals(regular, expanded.filterNot { it.recovered })
-        assertFalse(regular.any { it.word == "split" })
-        assertTrue(GlideRanking.eligible(expanded).any { it.word == "split" && it.recovered })
+        for ((miss, near) in listOf(124f to true, 145f to false)) {
+            val touch = centers.getValue('s').let { Pt(it.x - miss, it.y) }
+            val path = listOf(touch) + "split".map(centers::getValue)
+            val regular = decoder.decodeScored(path, centers, 100f)
+            val expanded = decoder.decodeForGlide(path, centers, 100f)
+            assertEquals(regular, expanded.filterNot { it.recovered })
+            assertEquals(near, regular.any { it.word == "split" })
+            assertTrue(GlideRanking.eligible(expanded).any { it.word == "split" && it.recovered != near })
+        }
+    }
+
+    @Test fun aQuarterKeyBeyondTheNeighborStillCounts() {
+        val dict = File("src/main/assets/dict/en.tsv").useLines { Dictionary.fromLines("en", it) }
+        val centers = Suggester.keyPositions("en").mapValues { (_, p) -> Pt(p.first * 100, p.second * 140) }
+        val decoder = SwipeDecoder(dict::startingWith)
+        val stop = "stop".map(centers::getValue)
+        for (path in listOf(
+            listOf(stop[0].let { Pt(it.x - 126f, it.y) }) + stop.drop(1),
+            stop.dropLast(1) + stop.last().let { Pt(it.x - 40f, it.y + 120f) },
+        )) assertTrue(decoder.decodeScored(path, centers, 100f).any { it.word == "stop" })
+        // Off the letters, the nearest two keys still count.
+        val above = "the".map(centers::getValue).let { listOf(Pt(it[0].x + 45f, it[0].y - 160f)) + it }
+        assertTrue(decoder.decodeScored(above, centers, 100f).any { it.word == "the" })
+    }
+
+    @Test fun rareAbbreviationsWaitUntilYouUseThem() {
+        val dict = File("src/main/assets/dict/en.tsv").useLines { Dictionary.fromLines("en", it) }
+        val centers = Suggester.keyPositions("en").mapValues { (_, p) -> Pt(p.first * 100, p.second * 140) }
+        val user = UserWords.inMemory("en")
+        fun swiped(word: String, personalized: Boolean = true): List<String> {
+            val decoder = SwipeDecoder { user.swipeCandidates(dict.startingWith(it), it, personalized) }
+            return decoder.decodeForGlide(word.map(centers::getValue), centers, 100f).map { it.word }
+        }
+        for (personalized in listOf(true, false)) {
+            assertTrue("let" in swiped("let", personalized))
+            assertFalse("LCR" in swiped("lcr", personalized))
+            assertTrue("PC" in swiped("pc", personalized))
+        }
+        user.learn("lcr")
+        assertTrue("LCR" in swiped("lcr"))
+        try {
+            UserWords.setMyWords(listOf("LCT"))
+            assertTrue("LCT" in swiped("lct"))
+            assertTrue("LCT" in swiped("lct", personalized = false))
+        } finally { UserWords.setMyWords(emptyList()) }
     }
     @Test fun appSuggestionFlagsDoNotDisableGlide() {
         val plain = InputType.TYPE_CLASS_TEXT

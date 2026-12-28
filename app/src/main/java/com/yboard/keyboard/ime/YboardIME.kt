@@ -571,6 +571,7 @@ class YboardIME : InputMethodService(), KeyboardView.Listener, ToolbarView.Liste
             main.post {
                 loading.remove(lang)
                 dictionaries[lang] = d
+                UserWords.get(this, lang).dictionary = d
                 if (lang == layoutLanguage()) {
                     engineLanguage = ""
                     rebuildEngine()
