@@ -990,6 +990,12 @@ class KeyboardView(context: Context) : View(context) {
             return
         }
 
+        // Repeat only while the finger stays on backspace.
+        if (repeatPointer === p && !b.hit.contains(x, y)) {
+            handler.removeCallbacks(repeatRunnable)
+            repeatPointer = null
+        }
+
         // Slide left on backspace to select whole words.
         if (b.key.type == KeyType.BACKSPACE && settings.backspaceSwipe && repeatCount == 0) {
             val dx = p.downX - x

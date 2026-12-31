@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.42.1
+
+- Fixed repeated deletion when a finger slides off Backspace. Holding the key still repeats, and swiping left still selects whole words when enabled.
+
 ## 1.42.0
 
 - Made swiping less strict about where your finger starts and lifts. It can miss the first and last letter by about a quarter of a key more.
